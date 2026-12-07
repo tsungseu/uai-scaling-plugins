@@ -1,6 +1,6 @@
 # 插件接口与宿主接入
 
-核对版本为 `bev_2.x@ba8687a15135578215e8ed061b7a1d880657c4a7`。仓库 README 标注仅供内部使用。以下路径相对 smart_unilabel 根目录。模板的 Python 协议、YAML、CLI 和测试参数由本 Skill 提供。项目说明（`README.md:467`）
+核对版本为 `bev_2.x@ba8687a15135578215e8ed061b7a1d880657c4a7`。仓库 README 标注仅供内部使用。以下路径相对 smart_unilabel 根目录。模板的 Python 协议、YAML、CLI 和测试参数由本 Skill 提供。[项目说明](https://gitlab.t3caic.com/icr11/stage2/4d_auto_labeling/smart_unilabel/-/blob/ba8687a15135578215e8ed061b7a1d880657c4a7/README.md#L467)
 
 ## 原生调用契约
 
@@ -13,7 +13,7 @@
 | `src/core/service/modules/aiengine/detect2d_handler.py` | `AiEngineDetector2D(config=None)` 同时注册进图与 MODELS。`consume(self, consumer_msg)` 从 `data_root` 更新数据集，调用 `infer()`、`save()`。`build_model()` 的 JIT 权重、anchor 解码、ROI 分类和特有属性头是替换点。 |
 | `projects/DetectionService/worker/base_worker.py` | `BaseWorker(queue_name: str, gpu_id: int = 0)` 通过 `run()` 取 Redis/RQ job 并调用 `execute(self, task_id: str, clip_path: str) -> dict`。子类更新步骤状态。成功返回 status、output_path 和 message，失败返回 status 与 error。调度器处理失败状态、依赖及后续步骤。 |
 
-源文件可在固定提交中复核。注册表（`src/core/service/registry.py`） · 图（`src/core/base/module_graph.py`） · 可选基类（`src/core/service/abc/abc_module.py`） · 3D handler（`src/core/service/modules/aiengine/detect_handler.py:217`） · Worker（`projects/DetectionService/worker/base_worker.py`）
+源文件可在固定提交中复核。[注册表](https://gitlab.t3caic.com/icr11/stage2/4d_auto_labeling/smart_unilabel/-/blob/ba8687a15135578215e8ed061b7a1d880657c4a7/src/core/service/registry.py) · [图](https://gitlab.t3caic.com/icr11/stage2/4d_auto_labeling/smart_unilabel/-/blob/ba8687a15135578215e8ed061b7a1d880657c4a7/src/core/base/module_graph.py) · [可选基类](https://gitlab.t3caic.com/icr11/stage2/4d_auto_labeling/smart_unilabel/-/blob/ba8687a15135578215e8ed061b7a1d880657c4a7/src/core/service/abc/abc_module.py) · [3D handler](https://gitlab.t3caic.com/icr11/stage2/4d_auto_labeling/smart_unilabel/-/blob/ba8687a15135578215e8ed061b7a1d880657c4a7/src/core/service/modules/aiengine/detect_handler.py#L217) · [Worker](https://gitlab.t3caic.com/icr11/stage2/4d_auto_labeling/smart_unilabel/-/blob/ba8687a15135578215e8ed061b7a1d880657c4a7/projects/DetectionService/worker/base_worker.py)
 
 ## Backend contract
 

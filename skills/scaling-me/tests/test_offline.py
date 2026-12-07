@@ -20,11 +20,11 @@ class OfflineInputs(unittest.TestCase):
     def test_reject_changed_calibration(self):
         with TemporaryDirectory() as name:
             root = Path(name)
-            asset = root / "configs/calibration/vehicle/M18-12/imu/ins2car.json"
+            asset = root / "calibration/imu/ins2car.json"
             asset.parent.mkdir(parents=True)
             asset.write_text("{}")
-            profile = root / "tools/mdas-replay/profiles/projection_m18_12_assumed_v1.json"
-            profile.parent.mkdir(parents=True)
+            profile = root / "calibration.json"
+            profile.parent.mkdir(parents=True, exist_ok=True)
             digests = {"imu/ins2car.json": sha(asset)}
             profile.write_text(json.dumps({"assets": digests}))
             self.assertEqual(m18_calibration(root)[1], digests)

@@ -1,0 +1,207 @@
+{
+  "models": [
+    {
+      "name": "weather",
+      "sha256": "000210d9f6dc5c7fa4e254b6b24a85c1b39c6e32fd5816b49af87e3fcfb44f9b",
+      "backend": "onnx",
+      "path": "weather.onnx",
+      "inputs": [
+        "center_camera_fov120"
+      ],
+      "parameters": {
+        "revision": "e32f64b5406ea9559478e2d341a8065624bf1e8b",
+        "onnx_sha256": "000210d9f6dc5c7fa4e254b6b24a85c1b39c6e32fd5816b49af87e3fcfb44f9b",
+        "source_onnx_sha256": "000210d9f6dc5c7fa4e254b6b24a85c1b39c6e32fd5816b49af87e3fcfb44f9b",
+        "recipe_sha256": "fb6fc01fbae3a7a5efe231ff360ab49652bbd3c54062693a37662d128e69fd4f",
+        "labels": [
+          "clear",
+          "foggy",
+          "overcast",
+          "partly cloudy",
+          "rainy",
+          "snowy",
+          "unknown"
+        ]
+      }
+    },
+    {
+      "name": "det",
+      "sha256": "319fe18b05c736c7b33b7a0a78e4c02b907db70e3969037021cc2af5e6e32b23",
+      "backend": "onnx",
+      "path": "det.onnx",
+      "inputs": [
+        "center_camera_fov120"
+      ],
+      "parameters": {
+        "revision": "5650961749fa93567c0d46fc7f43ea4f9e914107",
+        "onnx_sha256": "319fe18b05c736c7b33b7a0a78e4c02b907db70e3969037021cc2af5e6e32b23",
+        "source_onnx_sha256": "319fe18b05c736c7b33b7a0a78e4c02b907db70e3969037021cc2af5e6e32b23",
+        "recipe_sha256": "8d4467a5962278fca915bc81792735d7a1fceebc37339ab1e890b84f2aced482",
+        "labels": {
+          "0": "person",
+          "1": "bicycle",
+          "2": "car",
+          "3": "motorbike",
+          "4": "aeroplane",
+          "5": "bus",
+          "6": "train",
+          "7": "truck",
+          "8": "boat",
+          "9": "traffic light",
+          "10": "fire hydrant",
+          "11": "stop sign",
+          "12": "parking meter",
+          "13": "bench",
+          "14": "bird",
+          "15": "cat",
+          "16": "dog",
+          "17": "horse",
+          "18": "sheep",
+          "19": "cow",
+          "20": "elephant",
+          "21": "bear",
+          "22": "zebra",
+          "23": "giraffe",
+          "24": "backpack",
+          "25": "umbrella",
+          "26": "handbag",
+          "27": "tie",
+          "28": "suitcase",
+          "29": "frisbee",
+          "30": "skis",
+          "31": "snowboard",
+          "32": "sports ball",
+          "33": "kite",
+          "34": "baseball bat",
+          "35": "baseball glove",
+          "36": "skateboard",
+          "37": "surfboard",
+          "38": "tennis racket",
+          "39": "bottle",
+          "40": "wine glass",
+          "41": "cup",
+          "42": "fork",
+          "43": "knife",
+          "44": "spoon",
+          "45": "bowl",
+          "46": "banana",
+          "47": "apple",
+          "48": "sandwich",
+          "49": "orange",
+          "50": "broccoli",
+          "51": "carrot",
+          "52": "hot dog",
+          "53": "pizza",
+          "54": "donut",
+          "55": "cake",
+          "56": "chair",
+          "57": "sofa",
+          "58": "pottedplant",
+          "59": "bed",
+          "60": "diningtable",
+          "61": "toilet",
+          "62": "tvmonitor",
+          "63": "laptop",
+          "64": "mouse",
+          "65": "remote",
+          "66": "keyboard",
+          "67": "cell phone",
+          "68": "microwave",
+          "69": "oven",
+          "70": "toaster",
+          "71": "sink",
+          "72": "refrigerator",
+          "73": "book",
+          "74": "clock",
+          "75": "vase",
+          "76": "scissors",
+          "77": "teddy bear",
+          "78": "hair drier",
+          "79": "toothbrush"
+        }
+      }
+    },
+    {
+      "name": "lamp",
+      "sha256": "455b71b3b20d3a96aa0e49f32714ba50421f668a2f9b9907c30b1346ac8a3703",
+      "backend": "onnx",
+      "path": "lamp.onnx",
+      "inputs": [
+        "center_camera_fov120"
+      ],
+      "parameters": {
+        "revision": "527c4905afd8f1bfcc03253529a105f7fa5a6d36",
+        "onnx_sha256": "455b71b3b20d3a96aa0e49f32714ba50421f668a2f9b9907c30b1346ac8a3703",
+        "source_onnx_sha256": "455b71b3b20d3a96aa0e49f32714ba50421f668a2f9b9907c30b1346ac8a3703",
+        "recipe_sha256": "33bc761993852dfa5d55f661e854925b59f43d6dcd885acf9cef89c40ca4cf19",
+        "labels": [
+          "green",
+          "left,red",
+          "left,red,straight",
+          "red",
+          "red,right",
+          "red,straight",
+          "unknown",
+          "yellow",
+          "red,up_left",
+          "red,right,straight",
+          "red,up_right"
+        ]
+      }
+    },
+    {
+      "name": "lanes",
+      "sha256": "f49dd37279594d683639e1fa74fd66596a503e04aaa65c8370741861f7cde28e",
+      "backend": "onnx",
+      "path": "lanes.onnx",
+      "inputs": [
+        "center_camera_fov120"
+      ],
+      "parameters": {
+        "revision": "6208ede64d6928210effbe309f6d706e6ddd5f61",
+        "onnx_sha256": "f49dd37279594d683639e1fa74fd66596a503e04aaa65c8370741861f7cde28e",
+        "source_onnx_sha256": "f49dd37279594d683639e1fa74fd66596a503e04aaa65c8370741861f7cde28e",
+        "recipe_sha256": "7b39a47980c51765113b24c2c21a27ac6528dc2b8cfbfb8c692b335c54f4baf8"
+      }
+    },
+    {
+      "name": "scenario",
+      "sha256": "7f6270640b9d03fa09dcad9dc7ddc3b1fcbcec0a916ec109cde4fbe0f3ffd4a4",
+      "backend": "onnx",
+      "path": "scenario.onnx",
+      "inputs": [
+        "center_camera_fov120"
+      ],
+      "parameters": {
+        "revision": "2617917ac3777a0063e8cd4e425066dfee15cb4d",
+        "onnx_sha256": "7f6270640b9d03fa09dcad9dc7ddc3b1fcbcec0a916ec109cde4fbe0f3ffd4a4",
+        "source_onnx_sha256": "7f6270640b9d03fa09dcad9dc7ddc3b1fcbcec0a916ec109cde4fbe0f3ffd4a4",
+        "recipe_sha256": "a6ca3ad1a02c800506d89169cfd7354fbdcf9e8b3c3b9d7bd00a8e8da57418a5",
+        "labels": [
+          "city street",
+          "gas stations",
+          "highway",
+          "parking lot",
+          "residential",
+          "tunnel",
+          "unknown"
+        ]
+      }
+    },
+    {
+      "name": "domain",
+      "sha256": "21898a96e8a217016003595e6f9c5ecf3f61451ad7433268fcdd723e464ebc91",
+      "backend": "onnx",
+      "path": "domain.onnx",
+      "inputs": [
+        "center_camera_fov120"
+      ],
+      "parameters": {
+        "revision": "15c00afaeb620c7b946027470a5dee599c07abd2",
+        "onnx_sha256": "21898a96e8a217016003595e6f9c5ecf3f61451ad7433268fcdd723e464ebc91",
+        "source_onnx_sha256": "21898a96e8a217016003595e6f9c5ecf3f61451ad7433268fcdd723e464ebc91",
+        "recipe_sha256": "13aa32814f9e95f4a6d0383bad9817b7306795b1843578cb34f5be9cc6f0d074"
+      }
+    }
+  ]
+}

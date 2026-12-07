@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "name": "道路场景分类",
+  "dispatch": "地图缺证或隧道出入口复核",
+  "weight": "model.safetensors",
+  "revision": "2617917ac3777a0063e8cd4e425066dfee15cb4d",
+  "format": "safetensors",
+  "input": {
+    "name": "input",
+    "dtype": "float32",
+    "layout": "NCHW",
+    "shape": [
+      1,
+      3,
+      224,
+      224
+    ],
+    "graph_dynamic_batch": false
+  },
+  "outputs": [
+    {
+      "name": "logits",
+      "dtype": "float32",
+      "shape": [
+        1,
+        7
+      ],
+      "semantics": "seven scene logits; softmax, label_names in config.json"
+    }
+  ],
+  "preprocess": {
+    "color": "RGB",
+    "resize": "direct_wh",
+    "interpolation": "bilinear",
+    "scale": 0.00392156862745098,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "notes": "与天气模型架构相同、权重和标签顺序独立。场景标签由该模型自己的 config.json 解码。",
+  "labels": [
+    "city street",
+    "gas stations",
+    "highway",
+    "parking lot",
+    "residential",
+    "tunnel",
+    "unknown"
+  ]
+}

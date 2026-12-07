@@ -5,7 +5,7 @@ Agent skills and plugins for engineering and data workflows across **UAIBot** (r
 | Component | Use | Host | Version |
 |---|---|---|---|
 | [Loop Engineering](plugins/loop-engineering/README.md) | Plan, implement and review engineering work with evidence and handoff | Codex | 0.8.1 |
-| [Scaling Me](skills/scaling-me/SKILL.md) | Offline camera and LiDAR pre-annotation, verification and MCAP review | Standalone skill + Python CLI | 0.1.0 |
+| [Scaling Me](skills/scaling-me/README.md) | Offline camera 2D and optional LiDAR 3D pre-annotation, pose-based tracking, and MCAP review in Foxglove | Standalone skill + Python CLI | 0.2.0 |
 
 ## Install Loop Engineering
 
@@ -19,16 +19,53 @@ codex plugin list --marketplace uai-scaling-plugins
 
 Start a new Codex thread and invoke `$loop-engineering status`. For native agent profiles, prerequisites for Linux managed sessions, and validation commands, see the [plugin guide](plugins/loop-engineering/README.md). Run plugin development commands from `plugins/loop-engineering/`.
 
-## Install Scaling Me
+## Install or upgrade Scaling Me
 
-From the repository root, copy the standalone skill to your Codex skills directory. In a Python 3.10 virtual environment, install the CLI from the same checkout.
+Use a checkout of this repository and run the commands from its root. The CLI requires Python 3.10 or later. CI uses Python 3.10.
+
+**Upgrading from 0.1.0.** Move the installed skill to a backup outside the Codex skills directory. Keep the old virtual environment, input recordings and model bindings for replaying earlier runs. On a fresh install, skip this step.
 
 ```sh
-mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills"
-cp -R skills/scaling-me "${CODEX_HOME:-$HOME/.codex}/skills/"
+skills_dir="${CODEX_HOME:-$HOME/.codex}/skills"
+backup_root="$HOME/.local/share/scaling-me/backups"
+mkdir -p "$backup_root" &&
+  backup_dir=$(mktemp -d "$backup_root/0.1.0.XXXXXXXX") &&
+  mv "$skills_dir/scaling-me" "$backup_dir/scaling-me" &&
+  printf '%s\n' "$backup_dir/scaling-me"
+```
+
+Copy the tracked skill files into a new Codex skill directory, then install the CLI in its own virtual environment. The version check should print `0.2.0`.
+
+```sh
+skills_dir="${CODEX_HOME:-$HOME/.codex}/skills"
+mkdir -p "$skills_dir" &&
+  mkdir "$skills_dir/scaling-me" &&
+  git archive HEAD:skills/scaling-me | tar -x -C "$skills_dir/scaling-me"
+
+python3.10 -m venv "$HOME/.venvs/scaling-me-0.2.0"
+. "$HOME/.venvs/scaling-me-0.2.0/bin/activate"
 python -m pip install ./skills/scaling-me
 scaling-me --help
+python -c 'from importlib.metadata import version; print(version("scaling-me"))'
 ```
+
+### Run offline pre-annotation
+
+Prepare the six camera ONNX files using the [model guide](skills/scaling-me/models/README.md). Set `MODELS_DIR` to their directory, `DATASET` to a supported recording or standard Clip, and `NEW_RESULT` to a new directory outside the input. The default camera backend uses ONNX Runtime on CPU. Set the same configuration directory whenever you return to this environment.
+
+```sh
+export XDG_CONFIG_HOME="$HOME/.config/scaling-me-0.2.0"
+scaling-me prepare-models --models-dir "$MODELS_DIR"
+```
+
+For LiDAR 3D detection, set `LIDAR_BUNDLE` to the prepared CenterPoint bundle and run `scaling-me prepare-lidar --bundle "$LIDAR_BUNDLE"`. Tracking uses ego poses when available.
+
+```sh
+scaling-me "$DATASET" --output "$NEW_RESULT"
+scaling-me verify "$NEW_RESULT"
+```
+
+Open `preview.mcap` in Foxglove and import `layout.json` from the same result directory. Strict verification needs the original inputs and the bound model artifacts. M18 geometry is marked `DIAGNOSTIC_ONLY`. See the [screenshots and seven-camera layout](skills/scaling-me/README.md), [offline guide](skills/scaling-me/references/offline.md) and [agent instructions](skills/scaling-me/SKILL.md).
 
 ## Upgrading from PI Loop Engineering
 

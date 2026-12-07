@@ -11,6 +11,9 @@ from .common import read, require, sha
 from .templates.clip_io import calibration, frame_files, load_points, numeric, timestamp
 
 
+RESOURCES = Path(__file__).parent / "resources"
+
+
 def nanoseconds(key):
     n = timestamp(key) * Decimal(10**9)
     require(n == n.to_integral_value() and 0 <= n < 2**64, f"timestamp outside MCAP precision: {key}")
@@ -23,9 +26,9 @@ def one(root, pattern):
     return paths[0]
 
 
-def m18_calibration(repo):
-    profile = read(repo / "tools/mdas-replay/profiles/projection_m18_12_assumed_v1.json")
-    directory = repo / "configs/calibration/vehicle/M18-12"
+def m18_calibration(resources):
+    profile = read(resources / "calibration.json")
+    directory = resources / "calibration"
     assets = {k: v for k, v in profile["assets"].items() if k.startswith(("camera/", "lidar/", "imu/"))}
     for name, digest in assets.items():
         require(sha(directory / name) == digest, f"M18 calibration mismatch: {name}")
@@ -52,10 +55,10 @@ def video_events(container, table, camera, size):
 
 
 def m18_clouds(path, nav, calib_dir, pairs, tables, scan_poses):
-    from mdas_replay.lidar import calibration
-    from mdas_replay.nav import read_navigation
-    from mdas_replay.projection.geometry import lidar_mount, rigid, P
-    from mdas_replay.projection.timing import decoded_scans, nearest, Poses, to_world, quat_from_matrix
+    from .sensors.lidar import calibration
+    from .sensors.nav import read_navigation
+    from .sensors.geometry import lidar_mount, rigid, P
+    from .sensors.timing import decoded_scans, nearest, Poses, to_world, quat_from_matrix
 
     mount, _ = lidar_mount(read(calib_dir / "lidar/front-lidar.json")["extrinsic_matrix"])
     imu, _ = rigid(read(calib_dir / "imu/ins2car.json")["Extrinsic"], rounded=True)
@@ -88,7 +91,7 @@ def m18_clouds(path, nav, calib_dir, pairs, tables, scan_poses):
 
 
 class Sources:
-    def __init__(self, repo, root, options, stack):
+    def __init__(self, resources, root, options, stack):
         self.root = root
         self.file_ids = {}
         self.calibration = {}
@@ -102,7 +105,7 @@ class Sources:
             self._clip(options)
         else:
             self.kind = "m18"
-            self._m18(repo, stack)
+            self._m18(resources, stack)
         require(self.tables, "no cameras in dataset")
         default = next(iter(self.tables)) if len(self.tables) == 1 else "center_camera_fov120"
         self.front = options.get("front_camera", default)
@@ -131,12 +134,11 @@ class Sources:
             result[str(path.relative_to(self.root))] = digest
         return result
 
-    def _m18(self, repo, stack):
-        from mdas_replay.readers import camera_times
+    def _m18(self, resources, stack):
+        from .sensors.readers import camera_times
 
-        profiles = repo / "tools/mdas-replay/profiles"
-        profile = read(profiles / "m18_12.json")
-        calib_dir, self.calibration = m18_calibration(repo)
+        profile = read(resources / "recording.json")
+        calib_dir, self.calibration = m18_calibration(resources)
         for cam in profile["cameras"]:
             stem = f"{profile['session']}_camera{cam['index']:02d}"
             csv = self.root / "camera" / (stem + ".csv")

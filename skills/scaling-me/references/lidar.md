@@ -2,12 +2,12 @@
 
 ## 绑定与使用
 
-在工作区根目录、已安装六模型 CLI 的 Python 环境中执行。使用本地模型包中的 CenterPoint Tiny v4.1 在 CPU 上跑两个 FP32 ONNX。首次绑定会对照 ZIP 的 SHA256SUMS 和 HF 锁文件校验包中六套模型，再试建选中模型的两个推理会话。绑定保存到用户配置目录的 `scaling-me/lidar.json`。处理数据集时重新核对整包摘要。保持绑定路径可读。
+在解压后的 Skill 目录、已安装六模型 CLI 的 Python 环境中执行。使用附件的 CenterPoint Tiny v4.1 在 CPU 上跑两个 FP32 ONNX。首次绑定会对照 ZIP 的 SHA256SUMS 和 HF 锁文件校验包中六套模型，再试建选中模型的两个推理会话。绑定保存到用户配置目录的 `scaling-me/lidar.json`。处理数据集时重新核对整包摘要。保持绑定路径可读。
 
 ```bash
-python -m pip install -e "${CODEX_HOME:-$HOME/.codex}/skills/scaling-me[lidar]"
-scaling-me prepare-lidar --bundle '/path/to/lidar-model-bundle.zip'
-scaling-me /path/to/clip
+python -m pip install .
+scaling-me prepare-lidar --bundle /path/to/scaling-me-models/lidar.zip
+scaling-me /path/to/dataset --output /path/to/new-result
 ```
 
 在 Foxglove 导入本次输出的 `layout.json`，打开 `preview.mcap`，选择 LiDAR。启用 `/lidar/points` 与 `/lidar/boxes`，固定坐标系选 `vehicle`。点云记录 XYZ 米及原始强度，橙色立方体表示检测框，文字含 ID、类别、分数。每帧 `SceneUpdate` 先清除上一帧实体，再按本帧重建，包括空检测帧。时钟采用扫描中点的整数纳秒。标准 Clip 采用 PCD 采集键。
@@ -30,21 +30,6 @@ scaling-me /path/to/clip
 ```yaml
 classes: {0: UNKNOWN, 1: CAR, 2: TRUCK, 3: BUS, 4: TRAILER, 5: MOTORBIKE, 6: BICYCLE, 7: PEDESTRIAN}
 ```
-
-## 本地实片验收
-
-2026-12-04 在 MDAS `62d01ea` 加本次 Skill 工作树上，使用 `示例 Clip`。绑定的附件 SHA-256 是 `9c91bc840d8c68fe8e665bf4a539ea99bf17d8bec5c6b6ddcb8bf091936552eb`。六个相机模型部署在 A40-8Q 的 TensorRT 环境，CenterPoint Tiny 使用 ONNX Runtime CPU 1.23.2。另以干净源目录构建 wheel，在本机六模型 CPU 部署下用三帧标准 Clip 跑通空检测帧、发布和回读。
-
-| 验收项目 | 实测结果 |
-|---|---|
-| 全片逐扫描推理 | 300/300 次前向 EM4 扫描进入两个 ONNX，共 163,478,758 个输入点、2,875 个 3D 观测。CAR 2,265，PEDESTRIAN 355，BICYCLE 170，TRUCK 80，TRAILER 4，BUS 1。 |
-| 时序关联与独立回读 | 2,875 个框均带关联 ID，共 254 个不同 ID，其中 146 个在多帧出现。全部检测、跟踪与平台 JSON 对应到同刻的 MCAP 帧。用已安装的 `scaling-me verify` 重新回读得到相同摘要。 |
-| 几何抽查 | 20%、50%、80% 附近分别抽到 7、7、12 个框，26/26 个框内部至少有一个实测回波。此项检查米制坐标、尺寸和朝向是否与实扫有空间交集。 |
-| 插件互通 | 从已发布的实扫回放取前两帧，保留采集键和位姿转写到标准 Clip。经模板的可替换 3D 工厂推理出 12、10 个框，逐框核对与直接 CLI 的类别、分数、中心、尺寸和航向一致。 |
-| Foxglove Desktop | 导入发布布局并打开最终 MCAP。实看七路相机的片首、片中与片尾、检查点掩膜及前向点云。倒退跳转和重新打开后仍可见橙色 3D 框及 ID。 |
-| 可复现性与回归 | 8 个单元回归通过，范围包括 ZIP 摘要、pillar 通道、yaw/长宽解码、缺位姿后断开 ID、场景框被改动、损坏标定、纳秒精度与业务 ROI。Mock、通用 ONNX、上游图和 Worker 的完整链路另有独立验收。 |
-
-在当前工作站执行 `scaling-me verify RUN_DIR` 复核。打开同目录的 MCAP 和布局可观察相机、检查点掩膜、LiDAR 与 3D 框。
 
 ## 剩余风险与待决项
 

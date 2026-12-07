@@ -13,7 +13,7 @@ description: >-
 
 ## Label a dataset or verify a run
 
-1. Use the existing local model bindings when given a dataset. Follow [the offline runbook](references/offline.md) to bind a new A1 deployment with `scaling-me prepare-models`.
+1. Use the existing local model bindings when given a dataset. Install the unpacked package in a separate virtual environment. Bind the six local ONNX files with `scaling-me prepare-models --models-dir DIR` using [the offline runbook](references/offline.md). Fetch or export missing artifacts with [the model preparation guide](models/README.md).
 2. For learned LiDAR boxes, use the bound 3D model or bind the requested bundle with `scaling-me prepare-lidar --bundle ZIP`. Follow [the CenterPoint guide](references/lidar.md) for coordinate checks and tracking.
 3. Run `scaling-me DATASET` in the prepared environment. Pass a JSON file with `--config` to select the front camera of a standard Clip. Open the printed MCAP and import its sibling layout into Foxglove.
 4. For an existing result, run `scaling-me verify RUN_DIR`. Read `verification.json`, inspect the checkpoint outcomes and report any missing lamp association. Treat M18 geometry as diagnostic. Report 3D detections, pose-associated track observations and measured annotation quality separately.

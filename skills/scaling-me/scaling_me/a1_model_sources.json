@@ -1,0 +1,32 @@
+{
+  "weather": {
+    "revision": "e32f64b5406ea9559478e2d341a8065624bf1e8b",
+    "recipe_sha256": "fb6fc01fbae3a7a5efe231ff360ab49652bbd3c54062693a37662d128e69fd4f",
+    "source_onnx_sha256": "000210d9f6dc5c7fa4e254b6b24a85c1b39c6e32fd5816b49af87e3fcfb44f9b"
+  },
+  "det": {
+    "revision": "5650961749fa93567c0d46fc7f43ea4f9e914107",
+    "recipe_sha256": "8d4467a5962278fca915bc81792735d7a1fceebc37339ab1e890b84f2aced482",
+    "source_onnx_sha256": "319fe18b05c736c7b33b7a0a78e4c02b907db70e3969037021cc2af5e6e32b23"
+  },
+  "lamp": {
+    "revision": "527c4905afd8f1bfcc03253529a105f7fa5a6d36",
+    "recipe_sha256": "33bc761993852dfa5d55f661e854925b59f43d6dcd885acf9cef89c40ca4cf19",
+    "source_onnx_sha256": "455b71b3b20d3a96aa0e49f32714ba50421f668a2f9b9907c30b1346ac8a3703"
+  },
+  "lanes": {
+    "revision": "6208ede64d6928210effbe309f6d706e6ddd5f61",
+    "recipe_sha256": "7b39a47980c51765113b24c2c21a27ac6528dc2b8cfbfb8c692b335c54f4baf8",
+    "source_onnx_sha256": "f49dd37279594d683639e1fa74fd66596a503e04aaa65c8370741861f7cde28e"
+  },
+  "scenario": {
+    "revision": "2617917ac3777a0063e8cd4e425066dfee15cb4d",
+    "recipe_sha256": "a6ca3ad1a02c800506d89169cfd7354fbdcf9e8b3c3b9d7bd00a8e8da57418a5",
+    "source_onnx_sha256": "7f6270640b9d03fa09dcad9dc7ddc3b1fcbcec0a916ec109cde4fbe0f3ffd4a4"
+  },
+  "domain": {
+    "revision": "15c00afaeb620c7b946027470a5dee599c07abd2",
+    "recipe_sha256": "13aa32814f9e95f4a6d0383bad9817b7306795b1843578cb34f5be9cc6f0d074",
+    "source_onnx_sha256": "21898a96e8a217016003595e6f9c5ecf3f61451ad7433268fcdd723e464ebc91"
+  }
+}

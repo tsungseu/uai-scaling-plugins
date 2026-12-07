@@ -1,0 +1,13 @@
+{
+  "assets": {
+    "camera/front-camera-fov120.json": "d6dcbb848a652a1cfe5756d8c59030f6269beaa97afd0b791ae5b4255087213b",
+    "camera/front-camera-fov30.json": "04c930430d7b9cda8dc11aa5202148f614960abd1644c45f44bf44eeeb0ba893",
+    "camera/left-front-camera.json": "459541d6581d28297e130280f3ce8a381a4ba635572c52501800e7239dac46ed",
+    "camera/left-rear-camera.json": "26d61ceb917ee0897a61124c8e30c41c1ea68cedd689a7ccec59fb061b93be0d",
+    "camera/right-rear-camera.json": "3a4c569cc84530a67ddb24bddd7216de0992fa45dd2e2f2951b487b2fc709a33",
+    "camera/right-front-camera.json": "061606f1e35e8d123ac2c442aa8d7befd1cd1a1ff586611132fed507a11a0e2c",
+    "camera/front-camera-fov200.json": "7b6db309356111919d77f62785a25edb55f2ce960cef4b63ed3c9d68b19a9d7c",
+    "lidar/front-lidar.json": "43ae6587fb3ac64576637cf6e8c7c612289b094ad998616ca722244b622096f9",
+    "imu/ins2car.json": "5f1f5edabfe8c19ce34016580389658cc4d5f2d523cb5ac0d08cf3abbf6e2633"
+  }
+}

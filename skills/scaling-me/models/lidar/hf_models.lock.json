@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "edge": [
+      "centerpoint_tiny",
+      "bevfusion_lidar"
+    ],
+    "benchmark": [
+      "pointpillars_nuscenes",
+      "centerpoint_voxel",
+      "voxelnext",
+      "transfusion_l"
+    ],
+    "all": [
+      "centerpoint_tiny",
+      "bevfusion_lidar",
+      "pointpillars_nuscenes",
+      "centerpoint_voxel",
+      "voxelnext",
+      "transfusion_l"
+    ]
+  },
+  "models": {
+    "centerpoint_tiny": {
+      "repo": "AutowareFoundation/lidar_centerpoint",
+      "revision": "494c8171def40bd36cc2feb323e0a5acbfab132b",
+      "hf_license": "apache-2.0",
+      "files": [
+        {
+          "repo_path": "tiny/pts_voxel_encoder.onnx",
+          "local_path": "models/centerpoint_tiny/tiny/pts_voxel_encoder.onnx",
+          "bytes": 7429,
+          "sha256": "2c53465715c1fd2e9dc5727ef3fca74f4cdf0538f74286b0946e219d0ca5693b",
+          "kind": "weight"
+        },
+        {
+          "repo_path": "tiny/pts_backbone_neck_head.onnx",
+          "local_path": "models/centerpoint_tiny/tiny/pts_backbone_neck_head.onnx",
+          "bytes": 20140082,
+          "sha256": "9bb0b634f3664bd098ce7d6a3d8a9fb7cc8d9b8252b27f302c71e43316bab551",
+          "kind": "weight"
+        },
+        {
+          "repo_path": "tiny/ml_package.param.yaml",
+          "local_path": "models/centerpoint_tiny/tiny/ml_package.param.yaml",
+          "bytes": 1595,
+          "sha256": "d52a48d11f704b1ea7291fcb6219afecbd768602297bd1685f214f48b147877b",
+          "kind": "config"
+        },
+        {
+          "repo_path": "tiny/detection_class_remapper.param.yaml",
+          "local_path": "models/centerpoint_tiny/tiny/detection_class_remapper.param.yaml",
+          "bytes": 2667,
+          "sha256": "c711f8875ece9b527dfe31ffc75f8c0de2e77945ef67860a959a4e04c36772d5",
+          "kind": "config"
+        },
+        {
+          "repo_path": "README.md",
+          "local_path": "models/centerpoint_tiny/UPSTREAM_README.md",
+          "bytes": 8596,
+          "sha256": "3cbb8f0f196ef999d3406d88b0d349b808e3d826e2a02a3860dcce94762fc4cf",
+          "kind": "model_card"
+        }
+      ]
+    },
+    "bevfusion_lidar": {
+      "repo": "AutowareFoundation/bevfusion",
+      "revision": "e1bf164b909d3c6c2642012f9b5ee4d827753220",
+      "hf_license": "apache-2.0",
+      "files": [
+        {
+          "repo_path": "bevfusion_lidar.onnx",
+          "local_path": "models/bevfusion_lidar/bevfusion_lidar.onnx",
+          "bytes": 33739070,
+          "sha256": "5c29087963bf2c4dc02bf45c29d459303be602d63f9b6adff22a75c9cfb459a6",
+          "kind": "weight"
+        },
+        {
+          "repo_path": "ml_package_bevfusion_lidar.param.yaml",
+          "local_path": "models/bevfusion_lidar/ml_package_bevfusion_lidar.param.yaml",
+          "bytes": 786,
+          "sha256": "866265b9f0fc8c17805c0974339d3c7c4e601c1aa212818971fc650d71782181",
+          "kind": "config"
+        },
+        {
+          "repo_path": "detection_class_remapper.param.yaml",
+          "local_path": "models/bevfusion_lidar/detection_class_remapper.param.yaml",
+          "bytes": 2675,
+          "sha256": "928f9eb14ac042d725909f12b2be1532c16b09a683485c5936cf04fb04728520",
+          "kind": "config"
+        },
+        {
+          "repo_path": "deploy_metadata.yaml",
+          "local_path": "models/bevfusion_lidar/deploy_metadata.yaml",
+          "bytes": 14,
+          "sha256": "f427ef31a11e0c798c09c32f6d2cc54337a82a1565bcacf912ae61b0df5d358b",
+          "kind": "config"
+        },
+        {
+          "repo_path": "README.md",
+          "local_path": "models/bevfusion_lidar/UPSTREAM_README.md",
+          "bytes": 6849,
+          "sha256": "c475e40ae496553d6507f054081dcbdd9c6c21078a784c644d1992a0fd844957",
+          "kind": "model_card"
+        }
+      ]
+    },
+    "pointpillars_nuscenes": {
+      "repo": "torch-pointcloud/pointpillars-multihead.nuscenes.openpcdet",
+      "revision": "9d042915c2c762f3c4f395a3eeb3093c1f769524",
+      "hf_license": "apache-2.0",
+      "files": [
+        {
+          "repo_path": "model.safetensors",
+          "local_path": "models/pointpillars_nuscenes/model.safetensors",
+          "bytes": 24404688,
+          "sha256": "01bf65c4bfca1fb00bc91522ad370a196665ea6a4c28e9437f308c504800275b",
+          "kind": "weight"
+        },
+        {
+          "repo_path": "config.json",
+          "local_path": "models/pointpillars_nuscenes/config.json",
+          "bytes": 1877,
+          "sha256": "98db200faac35783444847ac837f94e75f7cbf8e204b3cab678a1c883dc0025a",
+          "kind": "config"
+        },
+        {
+          "repo_path": "README.md",
+          "local_path": "models/pointpillars_nuscenes/UPSTREAM_README.md",
+          "bytes": 2946,
+          "sha256": "bee0722d1f5e102c0a56fc42e4ffc1b294823b659b531a49ba01c4a69aa5f158",
+          "kind": "model_card"
+        }
+      ]
+    },
+    "centerpoint_voxel": {
+      "repo": "torch-pointcloud/centerpoint-voxel0075.nuscenes.mmdet3d",
+      "revision": "ec4a05c4186e1cd1c7833fefaedcc65904ca0cc8",
+      "hf_license": "apache-2.0",
+      "files": [
+        {
+          "repo_path": "model.safetensors",
+          "local_path": "models/centerpoint_voxel/model.safetensors",
+          "bytes": 35857208,
+          "sha256": "fc0760c7a81bf1f231945236d78514dcfa9c4fc2f6e6a4d0d9e68c22b6c06df3",
+          "kind": "weight"
+        },
+        {
+          "repo_path": "config.json",
+          "local_path": "models/centerpoint_voxel/config.json",
+          "bytes": 1126,
+          "sha256": "1539c86a7f08f75850ab91163a5107c601d5f8f69794b2a3c4fab804c52d8d22",
+          "kind": "config"
+        },
+        {
+          "repo_path": "README.md",
+          "local_path": "models/centerpoint_voxel/UPSTREAM_README.md",
+          "bytes": 3120,
+          "sha256": "64c416ec3dc9666cf8e8bb25cde734e94e94e91d6ad8a8f7ecf1e5aec36038c3",
+          "kind": "model_card"
+        }
+      ]
+    },
+    "voxelnext": {
+      "repo": "torch-pointcloud/voxelnext.nuscenes.openpcdet",
+      "revision": "f809939e7a253a4045b5329325c3d2f466cf5ec5",
+      "hf_license": "apache-2.0",
+      "files": [
+        {
+          "repo_path": "model.safetensors",
+          "local_path": "models/voxelnext/model.safetensors",
+          "bytes": 32042176,
+          "sha256": "a87b5fd953d112ea448457c4575095c11e266b4336e1e7576991d2b6618f21d1",
+          "kind": "weight"
+        },
+        {
+          "repo_path": "config.json",
+          "local_path": "models/voxelnext/config.json",
+          "bytes": 1119,
+          "sha256": "e0fd03c9dcaeb7758d89f4d062983c96257876992966d650a693ab641dc767f0",
+          "kind": "config"
+        },
+        {
+          "repo_path": "README.md",
+          "local_path": "models/voxelnext/UPSTREAM_README.md",
+          "bytes": 3133,
+          "sha256": "4d1a2255e1b3931b06c24aad199ddb921c20f97a8b71082dd30dcff1777a5073",
+          "kind": "model_card"
+        }
+      ]
+    },
+    "transfusion_l": {
+      "repo": "torch-pointcloud/transfusion-lidar.nuscenes.openpcdet",
+      "revision": "f84cde21c7343704c4249705ab47d205bdb1c011",
+      "hf_license": "apache-2.0",
+      "files": [
+        {
+          "repo_path": "model.safetensors",
+          "local_path": "models/transfusion_l/model.safetensors",
+          "bytes": 33296392,
+          "sha256": "06ab5f9f65d646aeb25e2c3332b84259b4432ab1029c23f130d6d85a45d8d889",
+          "kind": "weight"
+        },
+        {
+          "repo_path": "config.json",
+          "local_path": "models/transfusion_l/config.json",
+          "bytes": 912,
+          "sha256": "3f624822cc6081ff4a5c77c891fb4ff2e548ef15a4eedc191efc5eea446ccc78",
+          "kind": "config"
+        },
+        {
+          "repo_path": "README.md",
+          "local_path": "models/transfusion_l/UPSTREAM_README.md",
+          "bytes": 3253,
+          "sha256": "d945f471ca76f121ac288f21a7eff7c7579dc04cf8407dfd78994639f054d8fd",
+          "kind": "model_card"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "cameras": [
+    {
+      "index": 1,
+      "name": "center_camera_fov120",
+      "size": [
+        3840,
+        2160
+      ]
+    },
+    {
+      "index": 2,
+      "name": "center_camera_fov30",
+      "size": [
+        3840,
+        2160
+      ]
+    },
+    {
+      "index": 3,
+      "name": "left_front_camera",
+      "size": [
+        1920,
+        1280
+      ]
+    },
+    {
+      "index": 4,
+      "name": "left_rear_camera",
+      "size": [
+        1920,
+        1280
+      ]
+    },
+    {
+      "index": 5,
+      "name": "right_rear_camera",
+      "size": [
+        1920,
+        1280
+      ]
+    },
+    {
+      "index": 6,
+      "name": "right_front_camera",
+      "size": [
+        1920,
+        1280
+      ]
+    },
+    {
+      "index": 10,
+      "name": "front_camera_fov195",
+      "size": [
+        1920,
+        1536
+      ]
+    }
+  ],
+  "session": "M18_12_260922_162606",
+  "lidar": {
+    "source_file": "lidar/M18_12_260922_162606_lidar01.pcap",
+    "protocol_id": 4,
+    "format": "EM4_PCAP_SCAN_V1",
+    "hz": 10
+  }
+}

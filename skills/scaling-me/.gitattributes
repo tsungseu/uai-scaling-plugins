@@ -1,0 +1,7 @@
+* text=auto eol=lf
+scaling_me/resources/** -text
+scaling_me/a1_model_sources.json -text
+models/recipes/** -text
+models/lidar/hf_models.lock.json -text
+foxglove/layouts/*.json -text
+*.jpg binary

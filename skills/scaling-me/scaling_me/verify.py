@@ -4,7 +4,6 @@ from decimal import Decimal
 from io import BytesIO
 import json
 from pathlib import Path
-import sys
 
 from mcap.reader import make_reader
 import numpy as np
@@ -13,14 +12,14 @@ from foxglove_schemas_protobuf.CompressedImage_pb2 import CompressedImage
 from foxglove_schemas_protobuf.ImageAnnotations_pb2 import ImageAnnotations
 from foxglove_schemas_protobuf.PointCloud_pb2 import PointCloud
 
-from .common import read, require, sha, state_path
+from .common import read, require, sha
 from .preview import masks
 from .lidar_verify import load_boxes, verify_scene, point_support
 
 ROLES = {"det", "weather", "lanes", "scenario", "domain", "lamp"}
 
 
-def source_times(m, trusted_repo):
+def source_times(m):
     root = Path(m["source"])
     for name, digest in m["inputs"].items():
         p = (root / name).resolve()
@@ -36,13 +35,12 @@ def source_times(m, trusted_repo):
                 f"{camera}/{key}: invalid timestamp",
             )
     if m["kind"] == "m18":
-        repo = Path(trusted_repo or read(state_path())["repo"])
-        sys.path.insert(0, str(repo / "tools/mdas-replay"))
-        from mdas_replay.readers import camera_times
-        from mdas_replay.projection.timing import raw_scans, nearest
+        from .inputs import RESOURCES as repo
+        from .sensors.readers import camera_times
+        from .sensors.timing import raw_scans, nearest
         from .inputs import m18_calibration
 
-        profile = read(repo / "tools/mdas-replay/profiles/m18_12.json")
+        profile = read(repo / "recording.json")
         _, calibration = m18_calibration(repo)
         require(calibration == m["calibration"], "published M18 calibration differs")
         tables = {}
@@ -143,7 +141,7 @@ def verify(root, trusted_repo=None):
     require(sha(deployment["manifest"]) == deployment["manifest_sha256"], "bound deployment changed")
     specs = read(deployment["manifest"])["models"]
     require({s["name"]: s["sha256"] for s in specs} == m["models"], "model manifest mismatch")
-    source_times(m, trusted_repo)
+    source_times(m)
     records = checkpoints(root, m)
     labels, image_sizes = {}, {}
     scenes, expected, lidar_report = load_boxes(root, m)

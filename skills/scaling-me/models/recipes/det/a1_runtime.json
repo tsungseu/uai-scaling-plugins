@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "name": "车辆及交通灯目标检测",
+  "dispatch": "缺可靠目标框／灯 ROI 时按事件抽帧",
+  "weight": "model.safetensors",
+  "revision": "5650961749fa93567c0d46fc7f43ea4f9e914107",
+  "format": "safetensors",
+  "input": {
+    "name": "pixel_values",
+    "dtype": "float32",
+    "layout": "NCHW",
+    "shape": [
+      1,
+      3,
+      640,
+      640
+    ],
+    "graph_dynamic_batch": false
+  },
+  "outputs": [
+    {
+      "name": "logits",
+      "dtype": "float32",
+      "shape": [
+        1,
+        300,
+        80
+      ],
+      "semantics": "80 COCO classification logits per query; focal sigmoid"
+    },
+    {
+      "name": "pred_boxes",
+      "dtype": "float32",
+      "shape": [
+        1,
+        300,
+        4
+      ],
+      "semantics": "normalized cx,cy,w,h; convert to original image xyxy pixels"
+    }
+  ],
+  "preprocess": {
+    "color": "RGB",
+    "resize": "direct_wh",
+    "interpolation": "bilinear",
+    "scale": 0.00392156862745098
+  },
+  "notes": "以发布的 RTDetrImageProcessor 为参考，do_pad=false、do_normalize=false，COCO 表来自 config.json。该组 ONNX 名称由随包导出器固定。"
+}

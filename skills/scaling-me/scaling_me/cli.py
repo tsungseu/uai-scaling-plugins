@@ -13,7 +13,7 @@ from mcap_protobuf.writer import Writer
 
 from .backend import LocalModels, bind, select_roi
 from .common import read, require, save, state_path
-from .inputs import Sources
+from .inputs import RESOURCES, Sources
 from .preview import cloud_message, image_message, layout, mask_image, overlays
 from .templates.annotations import write_rectangles
 from .lidar_export import LidarExport, TRACKING
@@ -36,7 +36,7 @@ def produce(root, dest, cfg, options):
     engine = LocalModels(cfg)
     with ExitStack() as stack:
         stack.callback(engine.close)
-        src = Sources(Path(cfg["repo"]), root, options, stack)
+        src = Sources(RESOURCES, root, options, stack)
         lidar = None
         lidar_info = "no_lidar_model_bound" if src.cloud else "no_point_cloud_input"
         binding = state_path().with_name("lidar.json")
@@ -160,7 +160,7 @@ def run(args):
         produce(root, tmp, cfg, options)
         from .verify import verify
 
-        save(tmp / "verification.json", verify(tmp, cfg["repo"]))
+        save(tmp / "verification.json", verify(tmp))
         require(not out.exists(), f"output already exists: {out}")
         tmp.rename(out)
     except BaseException as exc:
@@ -178,11 +178,12 @@ def main():
     )
     try:
         if argv[:1] == ["prepare-models"]:
-            parser.add_argument("--manifest", type=Path, required=True)
-            parser.add_argument("--runner-dir", type=Path, required=True)
-            parser.add_argument("--mdas-root", type=Path, default=Path.cwd())
+            parser.add_argument("--manifest", type=Path)
+            parser.add_argument("--models-dir", type=Path)
+            parser.add_argument("--runner-dir", type=Path)
+            parser.add_argument("--mdas-root", type=Path, help=argparse.SUPPRESS)
             args = parser.parse_args(argv[1:])
-            cfg = bind(args.mdas_root, args.manifest, args.runner_dir)
+            cfg = bind(args.mdas_root, args.manifest, args.runner_dir, args.models_dir)
             engine = LocalModels(cfg)
             engine.close()
             save(state_path(), cfg)

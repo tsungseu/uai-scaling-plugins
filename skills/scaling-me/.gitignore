@@ -1,0 +1,14 @@
+/prepared/
+/runs/
+/.venv/
+/.model-tools/
+/.user-config/
+/build/
+/dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+*.mcap
+*.safetensors
+*.onnx
+/*-foxglove-demo.zip

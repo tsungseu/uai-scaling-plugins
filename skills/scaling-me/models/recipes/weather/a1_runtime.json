@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "name": "天气分类",
+  "dispatch": "原生参考，每片先取一个前视环境帧",
+  "weight": "model.safetensors",
+  "revision": "e32f64b5406ea9559478e2d341a8065624bf1e8b",
+  "format": "safetensors",
+  "input": {
+    "name": "input",
+    "dtype": "float32",
+    "layout": "NCHW",
+    "shape": [
+      1,
+      3,
+      224,
+      224
+    ],
+    "graph_dynamic_batch": false
+  },
+  "outputs": [
+    {
+      "name": "logits",
+      "dtype": "float32",
+      "shape": [
+        1,
+        7
+      ],
+      "semantics": "seven logits; softmax across classes, label_names in config.json"
+    }
+  ],
+  "preprocess": {
+    "color": "RGB",
+    "resize": "direct_wh",
+    "interpolation": "bilinear",
+    "scale": 0.00392156862745098,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "notes": "作者单帧脚本以 torchvision Resize 元组直接缩放，默认 bilinear；原 config 标注 bicubic。该适配显式固定作者脚本口径。",
+  "labels": [
+    "clear",
+    "foggy",
+    "overcast",
+    "partly cloudy",
+    "rainy",
+    "snowy",
+    "unknown"
+  ]
+}

@@ -1,42 +1,86 @@
-"""Load the optional MDAS A1 deployment only after binding a local checkout."""
-from importlib.util import module_from_spec, spec_from_file_location
-import sys
+"""Bind portable A1 models and expose the plugin inference interface."""
 from pathlib import Path
+import sys
 
+import numpy as np
+
+from . import recipes
 from .common import read, require, sha, state_path
 
 
-def bind(repo, manifest, runner):
-    repo, manifest, runner = (Path(p).resolve(strict=True) for p in (repo, manifest, runner))
-    return dict(
-        repo=str(repo), manifest=str(manifest), runner=str(runner), manifest_sha256=sha(manifest)
-    )
+def bind(repo, manifest, runner, models_dir=None):
+    if manifest is None:
+        require(models_dir is not None, "supply --models-dir or --manifest")
+        manifest = Path(__file__).parent / "resources/models.json"
+    manifest = Path(manifest).resolve(strict=True)
+    cfg = dict(manifest=str(manifest), manifest_sha256=sha(manifest))
+    if runner is not None:
+        cfg["runner"] = str(Path(runner).resolve(strict=True))
+    if models_dir is not None:
+        cfg["models_dir"] = str(Path(models_dir).resolve(strict=True))
+    return cfg
+
+
+class OnnxRunner:
+    gpu_ms = None
+
+    def __init__(self, path):
+        import onnxruntime as ort
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 4
+        options.inter_op_num_threads = 1
+        # Avoid spinning across the other five idle inference sessions.
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+        inputs = self.session.get_inputs()
+        require(len(inputs) == 1, "expected a single A1 image input")
+        self.input_name = inputs[0].name
+        self.outputs = [o.name for o in self.session.get_outputs()]
+
+    def run(self, batch):
+        values = self.session.run(self.outputs, {self.input_name: batch})
+        return dict(zip(self.outputs, values))
 
 
 class LocalModels:
     def __init__(self, cfg):
-        root = Path(cfg["repo"])
-        require(
-            sha(cfg["manifest"]) == cfg["manifest_sha256"],
-            "deployment manifest changed; run prepare-models",
-        )
-        for path in (cfg["runner"], str(root / "tools/mdas-replay")):
-            if path not in sys.path:
-                sys.path.insert(0, path)
-        source = spec_from_file_location("scaling_me_a1_models", root / "src/mdas_label/scene/models.py")
-        module = module_from_spec(source)
-        source.loader.exec_module(module)
-
-        specs = read(cfg["manifest"])["models"]
-        module.validate_model_sources(specs)
-        for spec in specs:
-            require(sha(spec["path"]) == spec["sha256"], f"{spec['name']}: deployment hash mismatch")
-        self.specs = {s["name"]: s for s in specs}
-        self.runtime = module.Models(specs)
-        self.resize = module.resized
+        manifest = Path(cfg["manifest"])
+        require(sha(manifest) == cfg["manifest_sha256"], "deployment manifest changed; run prepare-models")
+        specs = read(manifest)["models"]
+        recipes.validate_model_sources(specs)
+        self.specs = {m["name"]: m for m in specs}
+        self.runners = {}
+        try:
+            for role, spec in self.specs.items():
+                path = Path(spec["path"])
+                if cfg.get("models_dir"):
+                    path = Path(cfg["models_dir"]) / path.name
+                elif not path.is_absolute():
+                    path = manifest.parent / path
+                require(sha(path) == spec["sha256"], f"{role}: deployment hash mismatch")
+                if spec["backend"] == "onnx":
+                    engine = OnnxRunner(str(path))
+                else:
+                    require(cfg.get("runner"), "TensorRT deployment requires --runner-dir")
+                    if cfg["runner"] not in sys.path:
+                        sys.path.insert(0, cfg["runner"])
+                    import mdas_scene_native
+                    engine = mdas_scene_native.Runner(role, spec["backend"], str(path), spec["sha256"])
+                self.runners[role] = engine
+                h, w = (320, 640) if role in ("lanes", "domain") else ((640, 640) if role == "det" else (224, 224))
+                raw = engine.run(np.zeros((1, 3, h, w), np.float32))
+                recipes.decode(role, raw, spec["parameters"].get("labels"), (w, h))
+        except BaseException:
+            self.close()
+            raise
 
     def infer(self, role, image):
-        return self.runtime.infer(role, self.resize(image, role), image.size, publish_outputs=True)
+        spec = self.specs[role]
+        runner = self.runners[role]
+        raw = runner.run(recipes.tensor(recipes.resized(image, role), role))
+        return dict(**recipes.decode(role, raw, spec["parameters"].get("labels"), image.size, True),
+                    backend=spec["backend"], gpu_ms=runner.gpu_ms, sha256=spec["sha256"])
 
     def predict(self, batch):
         """Implement the graph adapter's boxes2d contract on original JPEG pixels."""
@@ -58,7 +102,7 @@ class LocalModels:
         return predictions
 
     def close(self):
-        self.runtime.runners.clear()
+        self.runners.clear()
 
 
 def build_backend(options):
