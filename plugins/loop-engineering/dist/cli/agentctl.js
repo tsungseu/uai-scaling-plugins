@@ -276,7 +276,16 @@ async function runIndependentSession(request, analysis, dependency = null) {
                             await observe(event.kind, event.message, undefined, event);
                 });
             };
-            child.on("spawn", () => enqueue(async () => {
+            let settled = false;
+            const failExecution = (error) => {
+                if (settled)
+                    return;
+                settled = true;
+                clearTimeout(timer);
+                enqueue(() => observe("task", String(error), "failed"));
+                void pending.then(() => rejectPromise(error));
+            };
+            void managed.spawned.then(() => enqueue(async () => {
                 const proof = await managed.proof;
                 await startChildSlot(slotWorkspace, slot, { pid: child.pid, processGroup: true, namespaceInitPid: proof.namespaceInitPid });
                 const registered = (await readChildSlots(slotWorkspace)).find(entry => entry.slot_id === slot.slot_id);
@@ -285,11 +294,14 @@ async function runIndependentSession(request, analysis, dependency = null) {
                 managedIdentity = { outer_pid: child.pid, namespace_init_pid: proof.namespaceInitPid, namespace_id: registered.namespace_proof.namespace_id, init_identity: registered.namespace_proof.init_identity };
                 await observe("task", undefined, "running");
                 child.stdin.end(prompt);
-            }));
+            }), failExecution);
             child.stdout.on("data", (chunk) => collect("stdout", chunk));
             child.stderr.on("data", (chunk) => collect("stderr", chunk));
-            child.on("error", (error) => { clearTimeout(timer); enqueue(() => observe("task", String(error), "failed")); void pending.then(() => rejectPromise(error)); });
-            child.on("close", (code, signal) => {
+            child.on("error", failExecution);
+            void managed.closed.then(({ code, signal }) => {
+                if (settled)
+                    return;
+                settled = true;
                 clearTimeout(timer);
                 void pending.then(() => resolvePromise({ code, signal, timedOut, streamError }));
             });

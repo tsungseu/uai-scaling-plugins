@@ -58,8 +58,8 @@ async function slotPath(workspace: string): Promise<string> {
   const canonical = await realpath(workspace);
   let project = canonical;
   try {
-    const environment: NodeJS.ProcessEnv = { ...process.env, LC_ALL: "C" };
-    for (const key of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete environment[key];
+    const environment: NodeJS.ProcessEnv = { ...process.env, LANG: "C", LC_ALL: "C" };
+    for (const key of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "LANGUAGE"]) delete environment[key];
     const executable = await trustedGitExecutable(canonical);
     const result = await captureProcess(
       executable,

@@ -171,6 +171,15 @@ export async function spawnManagedProcess(command, args, options) {
     finally {
         closePinned = Promise.all(pinned.map(entry => entry.handle.close()));
     }
+    // Capture lifecycle events synchronously before awaiting closePinned so callers
+    // never miss spawn/error/close transitions that occur while pinned fds close.
+    const spawned = new Promise((resolveSpawn, rejectSpawn) => {
+        child.once("spawn", () => resolveSpawn());
+        child.once("error", (error) => rejectSpawn(error));
+    });
+    const closed = new Promise((resolveClose) => {
+        child.once("close", (code, signal) => resolveClose({ code, signal }));
+    });
     const proof = new Promise((resolveProof, rejectProof) => {
         let bytes = "";
         let settled = false;
@@ -214,9 +223,10 @@ export async function spawnManagedProcess(command, args, options) {
         child.on("error", error => finish(error));
         child.on("close", () => finish(new Error("Managed child exited before its PID namespace identity was registered.")));
     });
-    // Consumers attach await/catch immediately; retain the original rejecting promise.
+    // Consumers attach await/catch immediately; retain the original rejecting promises.
+    void spawned.catch(() => { });
     void proof.catch(() => { });
     await closePinned;
-    return { child, proof };
+    return { child, proof, spawned, closed };
 }
 //# sourceMappingURL=managed-process.js.map

@@ -7,7 +7,7 @@ import { assertControlPath, checkAuthority, withAuthorityCommit } from "./author
 import { openLedger, readCommittedLedger } from "./ledger.js";
 import { assertDedicatedPath, resolveLayout } from "./paths.js";
 import { validateSchema } from "./schema.js";
-import { captureProcess, trustedGitExecutable } from "./trusted-git.js";
+import { captureProcess, gitEnvironment, trustedGitExecutable } from "./trusted-git.js";
 
 export const SOURCE_SNAPSHOT_EXCLUSIONS = [".ai-loop", ".git", "build", "dist", "node_modules", ".test-dist", "coverage", ".next", "target", "__pycache__"] as const;
 export interface CaptureSourceSnapshotInput {
@@ -50,12 +50,11 @@ async function inspectFiles(workspace: string, scope: readonly string[], exclusi
   return [...entries.values()].sort((a, b) => a.path.localeCompare(b.path, "en"));
 }
 async function sourceHead(workspace: string): Promise<string | null> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   const executable = await trustedGitExecutable(workspace);
   const result = await captureProcess(
     executable,
     ["--no-optional-locks", "-C", workspace, "rev-parse", "--verify", "HEAD"],
-    { env: { ...env, GIT_OPTIONAL_LOCKS: "0" }, timeoutMs: 10_000, maxStdoutBytes: 1024 * 1024, maxStderrBytes: 1024 * 1024 },
+    { env: gitEnvironment(executable), timeoutMs: 10_000, maxStdoutBytes: 1024 * 1024, maxStderrBytes: 1024 * 1024 },
   );
   if (result.timedOut) throw new Error("git rev-parse HEAD timed out.");
   if (result.code === 0) return result.stdout.toString("utf8").trim();

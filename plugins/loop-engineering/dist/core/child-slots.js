@@ -74,8 +74,8 @@ async function slotPath(workspace) {
     const canonical = await realpath(workspace);
     let project = canonical;
     try {
-        const environment = { ...process.env, LC_ALL: "C" };
-        for (const key of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"])
+        const environment = { ...process.env, LANG: "C", LC_ALL: "C" };
+        for (const key of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "LANGUAGE"])
             delete environment[key];
         const executable = await trustedGitExecutable(canonical);
         const result = await captureProcess(executable, ["--no-optional-locks", "-C", canonical, "rev-parse", "--path-format=absolute", "--git-common-dir"], { env: environment, timeoutMs: 5000, maxStdoutBytes: 1024 * 1024, maxStderrBytes: 1024 * 1024 });

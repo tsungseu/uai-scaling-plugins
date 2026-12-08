@@ -7,6 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import {
   assertContained,
+  assertDedicatedPath,
   parseLoopId,
   resolveCoordinationRoot,
   resolveLayout,
@@ -109,4 +110,24 @@ test("assertContained rejects dangling symlinks escaping outside canonical root"
   await assert.rejects(assertContained(root, escapeLink), /outside the canonical root/i);
   const allowed = await assertContained(root, insideLink);
   assert.equal(allowed, join(await realpath(root), "future-inside.txt"));
+});
+
+test("assertDedicatedPath rejects intra-workspace symlinks redirecting dedicated stores", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "pai-dedicated-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sealed = join(root, ".ai-loop", "loop", "l1", "evidence");
+  const closeouts = join(root, ".ai-loop", "closeouts", "l1");
+  const linkPath = join(closeouts, "digest");
+  await Promise.all([mkdir(sealed, { recursive: true }), mkdir(closeouts, { recursive: true })]);
+  try {
+    await symlink(sealed, linkPath, process.platform === "win32" ? "junction" : "dir");
+  } catch (error) {
+    if (["EPERM", "ENOTSUP"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+      t.skip("Directory symlinks require unavailable platform privileges.");
+      return;
+    }
+    throw error;
+  }
+  await assert.rejects(assertDedicatedPath(root, linkPath), /symbolic links/i);
+  await assert.rejects(assertDedicatedPath(root, join(linkPath, "recap.json")), /symbolic links/i);
 });

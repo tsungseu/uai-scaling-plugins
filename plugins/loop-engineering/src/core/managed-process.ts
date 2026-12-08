@@ -32,6 +32,8 @@ export async function assertManagedProcessAvailable(): Promise<void> {
 export interface ManagedProcess {
   child: ChildProcessWithoutNullStreams;
   proof: Promise<{ namespaceInitPid: number }>;
+  spawned: Promise<void>;
+  closed: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
 }
 interface PinnedDirectory { path: string; handle: FileHandle; readOnly: boolean }
 /** Host-selected mount policy only; never populate this from model/project RPC data. */
@@ -150,6 +152,15 @@ export async function spawnManagedProcess(command: string, args: readonly string
     child = spawn(launcher, [...namespaceProfile, ...mounts, "--info-fd", "3", "--", command, ...args],
       { cwd: options.cwd, env: filterManagedEnvironment(process.env), shell: false, detached: true, stdio: ["pipe", "pipe", "pipe", "pipe", ...extraFds] }) as ChildProcessWithoutNullStreams;
   } finally { closePinned = Promise.all(pinned.map(entry => entry.handle.close())); }
+  // Capture lifecycle events synchronously before awaiting closePinned so callers
+  // never miss spawn/error/close transitions that occur while pinned fds close.
+  const spawned = new Promise<void>((resolveSpawn, rejectSpawn) => {
+    child.once("spawn", () => resolveSpawn());
+    child.once("error", (error) => rejectSpawn(error));
+  });
+  const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveClose) => {
+    child.once("close", (code, signal) => resolveClose({ code, signal }));
+  });
   const proof = new Promise<{ namespaceInitPid: number }>((resolveProof, rejectProof) => {
     let bytes = ""; let settled = false;
     const timer = setTimeout(() => finish(new Error("PID namespace initialization did not produce verifiable identity.")), 5000);
@@ -174,8 +185,9 @@ export async function spawnManagedProcess(command: string, args: readonly string
     child.on("error", error => finish(error));
     child.on("close", () => finish(new Error("Managed child exited before its PID namespace identity was registered.")));
   });
-  // Consumers attach await/catch immediately; retain the original rejecting promise.
+  // Consumers attach await/catch immediately; retain the original rejecting promises.
+  void spawned.catch(() => {});
   void proof.catch(() => {});
   await closePinned;
-  return { child, proof };
+  return { child, proof, spawned, closed };
 }

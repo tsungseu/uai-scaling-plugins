@@ -110,17 +110,27 @@ export async function assertContained(root, candidate) {
 }
 /** Dedicated artifact stores may not alias Loop/evidence paths, even inside the workspace. */
 export async function assertDedicatedPath(workspace, candidate) {
-    const canonicalWorkspace = await realpath(resolve(workspace));
-    const canonicalCandidate = await assertContained(workspace, candidate);
-    const rel = relative(comparablePath(canonicalWorkspace), comparablePath(canonicalCandidate));
+    const resolvedWorkspace = resolve(workspace);
+    const canonicalWorkspace = await realpath(resolvedWorkspace);
+    await assertContained(workspace, candidate);
+    const resolvedCandidate = isAbsolute(candidate) ? resolve(candidate) : resolve(resolvedWorkspace, candidate);
     const sep = process.platform === "win32" ? "\\" : "/";
-    if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-        throw new LoopError("SCHEMA_INVALID", "Artifact path is outside the workspace.");
+    const isOutside = (value) => value === ".." || value.startsWith(`..${sep}`) || isAbsolute(value);
+    let rel = relative(comparablePath(resolvedWorkspace), comparablePath(resolvedCandidate));
+    let walkRel = relative(resolvedWorkspace, resolvedCandidate);
+    if (isOutside(rel)) {
+        rel = relative(comparablePath(canonicalWorkspace), comparablePath(resolvedCandidate));
+        walkRel = relative(canonicalWorkspace, resolvedCandidate);
+        if (isOutside(rel)) {
+            throw new LoopError("SCHEMA_INVALID", "Artifact path is outside the workspace.");
+        }
     }
     if (rel === "")
         return;
     let current = canonicalWorkspace;
-    for (const component of rel.split(/[\\/]/u)) {
+    for (const component of walkRel.split(/[\\/]/u)) {
+        if (component === "" || component === ".")
+            continue;
         current = join(current, component);
         try {
             if ((await lstat(current)).isSymbolicLink())
@@ -142,7 +152,7 @@ function gitProbeEnvironment() {
                 pollutedKeys.push(normalizedKey);
             continue;
         }
-        if (normalizedKey !== "LANG" && normalizedKey !== "LC_ALL")
+        if (normalizedKey !== "LANG" && normalizedKey !== "LC_ALL" && normalizedKey !== "LANGUAGE")
             env[key] = value;
     }
     env.LANG = "C";
