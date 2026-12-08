@@ -1,60 +1,62 @@
 # UAI Scaling Plugins
 
-Agent skills and plugins for engineering and data workflows across **UAIBot** (robotics and embodied AI) and **UAIDriving** (autonomous driving). [简体中文](README.zh-CN.md)
+Codex plugins for engineering and data workflows across **UAIBot** (robotics and embodied AI) and **UAIDriving** (autonomous driving). [简体中文](README.zh-CN.md)
 
-| Component | Use | Host | Version |
+| Plugin | Use | Host | Version |
 |---|---|---|---|
 | [Loop Engineering](plugins/loop-engineering/README.md) | Plan, implement and review engineering work with evidence and handoff | Codex | 0.8.1 |
-| [Scaling Me](skills/scaling-me/README.md) | Offline camera 2D and optional LiDAR 3D pre-annotation, pose-based tracking, and MCAP review in Foxglove | Standalone skill + Python CLI | 0.2.0 |
+| [Scaling Me](plugins/scaling-me/README.md) | Offline camera 2D and optional LiDAR 3D pre-annotation, pose-based tracking, and MCAP review in Foxglove | Codex + Python CLI | 0.3.0 |
 
-## Install Loop Engineering
+## Install from the repository marketplace
 
-Requires Git, Node.js 22 or newer and a Codex CLI with plugin marketplace support. From a clone of this repository, run:
+Requires Git and a Codex CLI with plugin marketplace support. From a clone of this repository, register the marketplace once and install either or both plugins:
 
 ```sh
 codex plugin marketplace add .
 codex plugin add loop-engineering@uai-scaling-plugins
+codex plugin add scaling-me@uai-scaling-plugins
 codex plugin list --marketplace uai-scaling-plugins
 ```
 
-Start a new Codex thread and invoke `$loop-engineering status`. For native agent profiles, prerequisites for Linux managed sessions, and validation commands, see the [plugin guide](plugins/loop-engineering/README.md). Run plugin development commands from `plugins/loop-engineering/`.
+Start a new Codex thread and invoke `$loop-engineering status` or `$scaling-me`.
 
-## Install or upgrade Scaling Me
+### Loop Engineering prerequisites
 
-Use a checkout of this repository and run the commands from its root. The CLI requires Python 3.10 or later. CI uses Python 3.10.
+Requires Node.js 22 or newer (and Linux `bubblewrap` for managed child sessions and isolated command evidence). For native agent profiles (`python3 plugins/loop-engineering/tooling/sync-native-agents.py --apply`), prerequisites, and validation commands, see the [plugin guide](plugins/loop-engineering/README.md). Run plugin development commands from `plugins/loop-engineering/`.
 
-**Upgrading from 0.1.0.** Move the installed skill to a backup outside the Codex skills directory. Keep the old virtual environment, input recordings and model bindings for replaying earlier runs. On a fresh install, skip this step.
+### Scaling Me Python CLI setup and upgrades
+
+The Scaling Me CLI requires Python 3.10 or later (CI tests Python 3.10, 3.12, and 3.13).
+
+**Upgrading from 0.1.0 / 0.2.0 standalone skill.** Move the legacy user-installed skill directory outside `${CODEX_HOME:-$HOME/.codex}/skills` before enabling the plugin to avoid duplicate `$scaling-me` registrations. Existing virtual environments, input recordings, and `XDG_CONFIG_HOME` model bindings remain compatible.
 
 ```sh
 skills_dir="${CODEX_HOME:-$HOME/.codex}/skills"
-backup_root="$HOME/.local/share/scaling-me/backups"
-mkdir -p "$backup_root" &&
-  backup_dir=$(mktemp -d "$backup_root/0.1.0.XXXXXXXX") &&
-  mv "$skills_dir/scaling-me" "$backup_dir/scaling-me" &&
-  printf '%s\n' "$backup_dir/scaling-me"
+if [ -d "$skills_dir/scaling-me" ]; then
+  backup_root="$HOME/.local/share/scaling-me/backups"
+  mkdir -p "$backup_root" &&
+    backup_dir=$(mktemp -d "$backup_root/legacy.XXXXXXXX") &&
+    mv "$skills_dir/scaling-me" "$backup_dir/scaling-me" &&
+    printf '%s\n' "$backup_dir/scaling-me"
+fi
 ```
 
-Copy the tracked skill files into a new Codex skill directory, then install the CLI in its own virtual environment. The version check should print `0.2.0`.
+Install the CLI in its own virtual environment (the version check should print `0.3.0`):
 
 ```sh
-skills_dir="${CODEX_HOME:-$HOME/.codex}/skills"
-mkdir -p "$skills_dir" &&
-  mkdir "$skills_dir/scaling-me" &&
-  git archive HEAD:skills/scaling-me | tar -x -C "$skills_dir/scaling-me"
-
-python3.10 -m venv "$HOME/.venvs/scaling-me-0.2.0"
-. "$HOME/.venvs/scaling-me-0.2.0/bin/activate"
-python -m pip install ./skills/scaling-me
+python3 -m venv "$HOME/.venvs/scaling-me-0.3.0"
+. "$HOME/.venvs/scaling-me-0.3.0/bin/activate"
+python -m pip install ./plugins/scaling-me
 scaling-me --help
 python -c 'from importlib.metadata import version; print(version("scaling-me"))'
 ```
 
-### Run offline pre-annotation
+#### Run offline pre-annotation
 
-Prepare the six camera ONNX files using the [model guide](skills/scaling-me/models/README.md). Set `MODELS_DIR` to their directory, `DATASET` to a supported recording or standard Clip, and `NEW_RESULT` to a new directory outside the input. The default camera backend uses ONNX Runtime on CPU. Set the same configuration directory whenever you return to this environment.
+Prepare the six camera ONNX files using the [model guide](plugins/scaling-me/models/README.md). Set `MODELS_DIR` to their directory, `DATASET` to a supported recording or standard Clip, and `NEW_RESULT` to a new directory outside the input. The default camera backend uses ONNX Runtime on CPU. Set the same configuration directory whenever you return to this environment.
 
 ```sh
-export XDG_CONFIG_HOME="$HOME/.config/scaling-me-0.2.0"
+export XDG_CONFIG_HOME="$HOME/.config/scaling-me-0.3.0"
 scaling-me prepare-models --models-dir "$MODELS_DIR"
 ```
 
@@ -65,7 +67,7 @@ scaling-me "$DATASET" --output "$NEW_RESULT"
 scaling-me verify "$NEW_RESULT"
 ```
 
-Open `preview.mcap` in Foxglove and import `layout.json` from the same result directory. Strict verification needs the original inputs and the bound model artifacts. M18 geometry is marked `DIAGNOSTIC_ONLY`. See the [screenshots and seven-camera layout](skills/scaling-me/README.md), [offline guide](skills/scaling-me/references/offline.md) and [agent instructions](skills/scaling-me/SKILL.md).
+Open `preview.mcap` in Foxglove and import `layout.json` from the same result directory. Strict verification needs the original inputs and the bound model artifacts. M18 geometry is marked `DIAGNOSTIC_ONLY`. See the [screenshots and seven-camera layout](plugins/scaling-me/README.md), [offline guide](plugins/scaling-me/skills/scaling-me/references/offline.md) and [agent instructions](plugins/scaling-me/skills/scaling-me/SKILL.md).
 
 ## Upgrading from PI Loop Engineering
 
@@ -75,4 +77,4 @@ The full Linux regression matrix uses Ubuntu 22.04 and Node 22/24. The sealed 0.
 
 ## Repository layout and license
 
-`plugins/` holds self-contained installable plugins. Standalone skills live in `skills/`. See the [Scaling Me skill and CLI guide](skills/scaling-me/SKILL.md) and its [AGPL-3.0-only license](skills/scaling-me/LICENSE). The [repository license](LICENSE) is AGPL-3.0-only. See the [component license](plugins/loop-engineering/LICENSE) and retained source notices for Loop Engineering.
+`plugins/` holds self-contained installable plugins indexed by [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). See the [Scaling Me skill and CLI guide](plugins/scaling-me/skills/scaling-me/SKILL.md) and its [AGPL-3.0-only license](plugins/scaling-me/LICENSE). The [repository license](LICENSE) is AGPL-3.0-only. See the [component license](plugins/loop-engineering/LICENSE) and retained source notices for Loop Engineering.

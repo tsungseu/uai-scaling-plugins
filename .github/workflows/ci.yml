@@ -1,8 +1,19 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
+    paths:
+      - 'plugins/loop-engineering/**'
+      - '.agents/plugins/marketplace.json'
+      - '.github/check-marketplace.mjs'
+      - '.github/workflows/ci.yml'
   pull_request:
+    paths:
+      - 'plugins/loop-engineering/**'
+      - '.agents/plugins/marketplace.json'
+      - '.github/check-marketplace.mjs'
+      - '.github/workflows/ci.yml'
 
 defaults:
   run:

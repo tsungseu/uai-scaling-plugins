@@ -1,0 +1,6 @@
+interface:
+  display_name: "Scaling Me"
+  short_description: "Offline 2D/3D pre-annotation, tracking, and MCAP verification"
+  default_prompt: "$scaling-me pre-annotate or verify a supported autonomous driving recording offline."
+policy:
+  allow_implicit_invocation: true

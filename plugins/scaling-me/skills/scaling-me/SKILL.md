@@ -13,10 +13,10 @@ description: >-
 
 ## Label a dataset or verify a run
 
-1. Use the existing local model bindings when given a dataset. Install the unpacked package in a separate virtual environment. Bind the six local ONNX files with `scaling-me prepare-models --models-dir DIR` using [the offline runbook](references/offline.md). Fetch or export missing artifacts with [the model preparation guide](models/README.md).
+1. Ensure the `scaling-me` Python CLI is installed in a dedicated virtual environment (check `command -v scaling-me`; if absent, install it once from the plugin root `PLUGIN_ROOT` — two levels above this `SKILL.md` — via `python -m pip install "$PLUGIN_ROOT"`). Reuse existing local model bindings under `XDG_CONFIG_HOME` when present. Bind the six local ONNX files with `scaling-me prepare-models --models-dir DIR` (or `--manifest` / `--runner-dir` for custom TensorRT deployments) using [the offline runbook](references/offline.md). Fetch or export missing artifacts with [the model preparation guide](../../models/README.md).
 2. For learned LiDAR boxes, use the bound 3D model or bind the requested bundle with `scaling-me prepare-lidar --bundle ZIP`. Follow [the CenterPoint guide](references/lidar.md) for coordinate checks and tracking.
-3. Run `scaling-me DATASET` in the prepared environment. Pass a JSON file with `--config` to select the front camera of a standard Clip. Open the printed MCAP and import its sibling layout into Foxglove.
-4. For an existing result, run `scaling-me verify RUN_DIR`. Read `verification.json`, inspect the checkpoint outcomes and report any missing lamp association. Treat M18 geometry as diagnostic. Report 3D detections, pose-associated track observations and measured annotation quality separately.
+3. Run `scaling-me DATASET --output NEW_DIR` in the prepared environment (choose `NEW_DIR` outside `DATASET`). Pass `--config FILE.json` when overriding `front_camera`, `cameras` (standard Clips only; rejected on M18), `clip_id`, or `ego_lamps`. Open the printed `preview.mcap` and import its sibling `layout.json` into Foxglove.
+4. For an existing result, run `scaling-me verify RUN_DIR` (prints the verified summary JSON to stdout; does not overwrite `verification.json`). Inspect `verification.json` for aggregate counts and SHA-256 receipts, `model-results.jsonl` for per-checkpoint classifications and lamp failure reasons (`missing_ego_lane_roi` / `missing_or_ambiguous_lamp_detection`), and `manifest.json` for `geometry` (`DIAGNOSTIC_ONLY` on M18) and 3D `lidar_detection` status. Report 3D detections, pose-associated track observations and measured annotation quality separately.
 
 ## Develop a model adapter or plugin
 
@@ -41,10 +41,10 @@ Use the following steps when asked to integrate a model or develop a smart_unila
 
 ### Prepare a runnable package
 
-1. Use the installed user skill directory in the commands below. Set `UPSTREAM` to your writable smart_unilabel checkout for plugin development. Use an importable Python package name such as `scaling_me` for the copied code.
+1. Set `S` to the `scaling-me` plugin root directory (two levels above this `SKILL.md`, containing `assets/`, `scripts/`, `models/`, and `pyproject.toml`). Set `UPSTREAM` to your writable smart_unilabel checkout for plugin development. Use an importable Python package name such as `scaling_me` for the copied code.
 
    ```bash
-   S="${CODEX_HOME:-$HOME/.codex}/skills/scaling-me"
+   S="/path/to/plugins/scaling-me"
    UPSTREAM=/path/to/smart_unilabel
    PKG="$UPSTREAM/projects/scaling_me"
    mkdir "$PKG"

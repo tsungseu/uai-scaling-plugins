@@ -19,7 +19,7 @@ scaling-me verify /path/to/new-result
 
 默认六模型通过 Python ONNX Runtime CPU 推理。可选的 TensorRT 清单需要通过 `--runner-dir` 单独提供匹配的原生模块、动态库与 GPU 环境。通过模板 `backend.factory` 接入其他检测头。三维模型按需绑定。退出环境时运行 `deactivate`。
 
-模型固定版本和 Foxglove 实片截图见[项目首页](../README.md)。准备或重建权重见[模型准备指南](../models/README.md)。
+模型固定版本和 Foxglove 实片截图见[项目首页](../../../README.md)。准备或重建权重见[模型准备指南](../../../models/README.md)。
 
 ## 输入和模型
 
