@@ -131,7 +131,7 @@ class Sources:
         for path, identity in sorted(self.file_ids.items()):
             digest = sha(path)
             require(self._identity(path) == identity, f"input changed during inference: {path}")
-            result[str(path.relative_to(self.root))] = digest
+            result[path.relative_to(self.root).as_posix()] = digest
         return result
 
     def _m18(self, resources, stack):

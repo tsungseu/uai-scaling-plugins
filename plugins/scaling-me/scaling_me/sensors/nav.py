@@ -68,8 +68,12 @@ def ascii_record(record, leap=18):
     body, checksum = record[1:].rsplit(b"*", 1)
     if oem_crc(body) != int(checksum[:8], 16):
         raise ReplayError("NovAtel ASCII CRC mismatch")
+    if b";" not in body:
+        raise ReplayError("malformed NovAtel ASCII log: missing header delimiter")
     head, fields = body.decode("ascii").split(";", 1)
     h, d = head.split(","), fields.split(",")
+    if len(h) < 7:
+        raise ReplayError("incomplete NovAtel ASCII header")
     name = h[0]
     stamp = gps_ns(h[5], h[6], leap)
     times = {"UNKNOWN": 20, "APPROXIMATE": 60, "COARSEADJUSTING": 80, "COARSE": 100,
@@ -78,6 +82,8 @@ def ascii_record(record, leap=18):
     if h[4] not in times:
         raise ReplayError(f"unknown OEM7 time status: {h[4]}")
     if name == "RAWIMUA":
+        if len(d) < 2:
+            raise ReplayError("incomplete RAWIMUA fields")
         return name, gps_ns(d[0], d[1], leap), None
     if name not in ("BESTGNSSPOSA", "INSPVAXA"):
         return name, stamp, None
@@ -108,6 +114,8 @@ def ascii_record(record, leap=18):
 
 def corrimus(record, imu_hz, leap=18):
     lines = record.decode("ascii").strip().splitlines()
+    if len(lines) < 2:
+        raise ReplayError("invalid abbreviated CORRIMUS")
     h, d = lines[0].split(), lines[1].lstrip("< ").split()
     if len(h) != 3 or len(d) != 9 or int(d[0]) <= 0 or imu_hz <= 0:
         raise ReplayError("invalid abbreviated CORRIMUS")

@@ -7,6 +7,7 @@ import { LoopError, sha256Hex } from "../contracts/domain.js";
 import { atomicWriteFile, atomicWriteJson, canonicalJsonBytes } from "./atomic-json.js";
 const systemClock = { now: () => new Date() };
 const PARENT_GUARD_ATTEMPTS = 1_000;
+const PARENT_GUARD_WAIT_MS = 1_500;
 const INTERNAL_GUARD_TTL_MS = 24 * 60 * 60 * 1_000;
 const GUARD_OWNER_PUBLICATION_ATTEMPTS = 10;
 const localGuardTails = new Map();
@@ -20,7 +21,10 @@ function ownerPath(target) {
     return join(lockDirectory(target), "owner.json");
 }
 function guardDirectory(target) {
-    return join(dirname(target), ".pi-fence.lock");
+    return `${target}.fence-guard.lock`;
+}
+function guardReconcileLockDirectory(target) {
+    return `${guardDirectory(target)}.reconcile-lock`;
 }
 function guardOwnerPath(target) {
     return join(guardDirectory(target), "owner.json");
@@ -218,12 +222,38 @@ function parseOwner(value) {
     return value;
 }
 function parseGuardOwner(value) {
-    if (!isPlainRecord(value)
-        || !validCommonOwner(value, ["ownerId", "nonce", "pid", "hostId", "pidNamespaceId", "acquiredAt", "expiresAt"])
+    if (!isPlainRecord(value))
+        return null;
+    const keys = "processIdentity" in value
+        ? ["ownerId", "nonce", "pid", "hostId", "pidNamespaceId", "processIdentity", "acquiredAt", "expiresAt"]
+        : ["ownerId", "nonce", "pid", "hostId", "pidNamespaceId", "acquiredAt", "expiresAt"];
+    if (!validCommonOwner(value, keys)
         || (value.hostId !== null && (typeof value.hostId !== "string" || value.hostId.length === 0))
-        || (value.pidNamespaceId !== null && (typeof value.pidNamespaceId !== "string" || value.pidNamespaceId.length === 0)))
+        || (value.pidNamespaceId !== null && (typeof value.pidNamespaceId !== "string" || value.pidNamespaceId.length === 0))
+        || ("processIdentity" in value && value.processIdentity !== null && (typeof value.processIdentity !== "string" || value.processIdentity.length === 0)))
         return null;
     return value;
+}
+async function linuxProcessIdentity(pid) {
+    if (process.platform !== "linux" || !Number.isSafeInteger(pid) || pid <= 0)
+        return null;
+    try {
+        const [bootId, statText] = await Promise.all([
+            readFile("/proc/sys/kernel/random/boot_id", "utf8"),
+            readFile(`/proc/${pid}/stat`, "utf8"),
+        ]);
+        const closing = statText.lastIndexOf(")");
+        if (closing < 0)
+            return null;
+        const fields = statText.slice(closing + 2).split(" ");
+        const startTime = fields[19];
+        if (!startTime || !/^\d+$/u.test(startTime))
+            return null;
+        return `${bootId.trim()}:${startTime}`;
+    }
+    catch {
+        return null;
+    }
 }
 async function readJsonOwner(path, parser) {
     try {
@@ -288,7 +318,11 @@ export async function acquireLockGuard(options) {
         throw new TypeError("Guard TTL must be a positive integer.");
     const clock = options.clock ?? systemClock;
     const now = nowMilliseconds(clock);
-    const [hostId, pidNamespaceId] = await Promise.all([localHostIdentity(), localPidNamespaceIdentity()]);
+    const [hostId, pidNamespaceId, processIdentity] = await Promise.all([
+        localHostIdentity(),
+        localPidNamespaceIdentity(),
+        linuxProcessIdentity(process.pid),
+    ]);
     await mkdir(dirname(options.target), { recursive: true });
     try {
         await mkdir(guardDirectory(options.target));
@@ -308,6 +342,7 @@ export async function acquireLockGuard(options) {
             throw new LoopError("LOCK_BUSY", "The short critical guard is held by an unexpired owner.", {
                 target: options.target,
                 owner_id: current.owner.ownerId,
+                expected_nonce: current.owner.nonce,
                 expires_at: current.owner.expiresAt,
             });
         }
@@ -322,14 +357,22 @@ export async function acquireLockGuard(options) {
         pid: process.pid,
         hostId,
         pidNamespaceId,
+        processIdentity,
         acquiredAt: new Date(now).toISOString(),
         expiresAt: new Date(now + options.ttlMs).toISOString(),
     };
-    await atomicWriteJson(guardOwnerPath(options.target), owner);
+    try {
+        await atomicWriteJson(guardOwnerPath(options.target), owner);
+    }
+    catch (error) {
+        await rm(guardDirectory(options.target), { recursive: true, force: true }).catch(() => { });
+        throw error;
+    }
     return new DirectoryGuardLease(options.target, owner);
 }
 async function withOsParentGuard(target, clock, action) {
     let guard;
+    const deadline = Date.now() + PARENT_GUARD_WAIT_MS;
     for (let attempt = 0; attempt < PARENT_GUARD_ATTEMPTS; attempt += 1) {
         try {
             guard = await acquireLockGuard({
@@ -343,6 +386,8 @@ async function withOsParentGuard(target, clock, action) {
         catch (error) {
             if (!(error instanceof LoopError) || error.code !== "LOCK_BUSY")
                 throw error;
+            if (Date.now() >= deadline)
+                break;
             await delay(1);
         }
     }
@@ -599,64 +644,91 @@ export async function reconcileLock(options) {
 export async function reconcileLockGuard(options) {
     const clock = options.clock ?? systemClock;
     const now = nowMilliseconds(clock);
-    let isDirectory;
+    const reconcileLock = guardReconcileLockDirectory(options.target);
     try {
-        isDirectory = (await lstat(guardDirectory(options.target))).isDirectory();
+        await mkdir(reconcileLock);
     }
     catch (error) {
-        if (errorCode(error) === "ENOENT") {
-            throw new LoopError("CAS_MISMATCH", "The critical guard no longer exists.", { target: options.target });
+        if (errorCode(error) === "EEXIST") {
+            throw new LoopError("LOCK_BUSY", "Another critical guard reconciliation is already in progress.", { target: options.target });
         }
         throw error;
     }
-    const current = isDirectory
-        ? await readJsonOwner(guardOwnerPath(options.target), parseGuardOwner)
-        : { kind: "MALFORMED" };
-    let outcome;
-    if (current.kind === "VALID") {
-        if (Date.parse(current.owner.expiresAt) > now) {
-            throw new LoopError("LOCK_BUSY", "An unexpired critical guard cannot be reconciled.", { target: options.target });
+    try {
+        let isDirectory;
+        try {
+            isDirectory = (await lstat(guardDirectory(options.target))).isDirectory();
         }
-        if (options.expectedNonce !== current.owner.nonce) {
-            throw new LoopError("CAS_MISMATCH", "The critical guard nonce changed before reconciliation.", { target: options.target });
+        catch (error) {
+            if (errorCode(error) === "ENOENT") {
+                throw new LoopError("CAS_MISMATCH", "The critical guard no longer exists.", { target: options.target });
+            }
+            throw error;
         }
-        const [localHostId, localPidNamespaceId] = await Promise.all([localHostIdentity(), localPidNamespaceIdentity()]);
-        const proof = assessGuardOwnerDeathProof({
-            platform: process.platform,
-            ownerHostId: current.owner.hostId,
-            localHostId,
-            ownerPidNamespaceId: current.owner.pidNamespaceId,
-            localPidNamespaceId,
-            liveness: () => processLiveness(current.owner.pid),
-        });
-        if (proof === "ALIVE") {
-            throw new LoopError("LOCK_BUSY", "The expired critical guard owner process can still resume.", {
+        const current = isDirectory
+            ? await readJsonOwner(guardOwnerPath(options.target), parseGuardOwner)
+            : { kind: "MALFORMED" };
+        let outcome;
+        if (current.kind === "VALID") {
+            if (options.expectedNonce !== current.owner.nonce) {
+                throw new LoopError("CAS_MISMATCH", "The critical guard nonce changed before reconciliation.", { target: options.target });
+            }
+            const [localHostId, localPidNamespaceId] = await Promise.all([localHostIdentity(), localPidNamespaceIdentity()]);
+            let proof = assessGuardOwnerDeathProof({
+                platform: process.platform,
+                ownerHostId: current.owner.hostId,
+                localHostId,
+                ownerPidNamespaceId: current.owner.pidNamespaceId,
+                localPidNamespaceId,
+                liveness: () => processLiveness(current.owner.pid),
+            });
+            if (proof === "ALIVE"
+                && process.platform === "linux"
+                && typeof current.owner.processIdentity === "string"
+                && current.owner.processIdentity.length > 0) {
+                const observedIdentity = await linuxProcessIdentity(current.owner.pid);
+                if (observedIdentity !== current.owner.processIdentity) {
+                    proof = "DEAD";
+                }
+            }
+            if (proof === "ALIVE") {
+                throw new LoopError("LOCK_BUSY", "The critical guard owner process is still alive and can resume.", {
+                    target: options.target,
+                    owner_pid: current.owner.pid,
+                });
+            }
+            if (proof === "UNVERIFIABLE") {
+                if (Date.parse(current.owner.expiresAt) > now) {
+                    throw new LoopError("LOCK_BUSY", "An unexpired critical guard with unverifiable owner liveness cannot be reconciled.", {
+                        target: options.target,
+                        owner_pid: current.owner.pid,
+                    });
+                }
+                throw new LoopError("RECONCILE_REQUIRED", "The expired critical guard owner process identity or liveness is unverifiable.", {
+                    target: options.target,
+                    owner_pid: current.owner.pid,
+                });
+            }
+            outcome = "EXPIRED_GUARD_FENCED";
+        }
+        else {
+            throw new LoopError("RECONCILE_REQUIRED", "A malformed critical guard has no reliable process-death proof.", {
                 target: options.target,
-                owner_pid: current.owner.pid,
             });
         }
-        if (proof === "UNVERIFIABLE") {
-            throw new LoopError("RECONCILE_REQUIRED", "The expired critical guard owner process identity or liveness is unverifiable.", {
-                target: options.target,
-                owner_pid: current.owner.pid,
-            });
-        }
-        outcome = "EXPIRED_GUARD_FENCED";
+        const reconciledAt = new Date(now).toISOString();
+        const id = randomUUID();
+        const quarantinePath = `${guardDirectory(options.target)}.quarantine-${id}`;
+        const recordPath = `${guardDirectory(options.target)}.reconciliation-${id}.json`;
+        await writeInternalJson(recordPath, { outcome, reconciledAt, expectedNonce: options.expectedNonce, quarantinePath });
+        await options.fault?.("after-record");
+        await rename(guardDirectory(options.target), quarantinePath);
+        await options.fault?.("after-quarantine");
+        return { target: options.target, outcome, quarantinedPath: quarantinePath, recordPath, reconciledAt };
     }
-    else {
-        throw new LoopError("RECONCILE_REQUIRED", "A malformed critical guard has no reliable process-death proof.", {
-            target: options.target,
-        });
+    finally {
+        await rm(reconcileLock, { recursive: true, force: true }).catch(() => { });
     }
-    const reconciledAt = new Date(now).toISOString();
-    const id = randomUUID();
-    const quarantinePath = `${guardDirectory(options.target)}.quarantine-${id}`;
-    const recordPath = `${guardDirectory(options.target)}.reconciliation-${id}.json`;
-    await writeInternalJson(recordPath, { outcome, reconciledAt, expectedNonce: options.expectedNonce, quarantinePath });
-    await options.fault?.("after-record");
-    await rename(guardDirectory(options.target), quarantinePath);
-    await options.fault?.("after-quarantine");
-    return { target: options.target, outcome, quarantinedPath: quarantinePath, recordPath, reconciledAt };
 }
 export async function reconcileFencingCounter(options) {
     const clock = options.clock ?? systemClock;

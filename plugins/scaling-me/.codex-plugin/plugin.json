@@ -1,0 +1,33 @@
+{
+  "name": "scaling-me",
+  "version": "0.3.0",
+  "license": "AGPL-3.0-only",
+  "description": "Offline camera 2D and optional LiDAR 3D pre-annotation, pose-based tracking, and MCAP review in Foxglove.",
+  "author": {
+    "name": "xucong"
+  },
+  "keywords": [
+    "scaling-me",
+    "autonomous-driving",
+    "robotics",
+    "pre-annotation",
+    "lidar",
+    "foxglove",
+    "mcap"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Scaling Me",
+    "shortDescription": "Offline 2D/3D pre-annotation, tracking, and Foxglove MCAP verification.",
+    "longDescription": "Pre-annotate supported autonomous driving and robotics recordings offline with pinned local ONNX models, optional CenterPoint 3D LiDAR detection, pose-based tracking, and strict MCAP verification.",
+    "developerName": "xucong",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "$scaling-me pre-annotate or verify a supported autonomous driving recording offline."
+    ]
+  }
+}

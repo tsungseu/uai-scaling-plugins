@@ -132,8 +132,11 @@ def boxes_from_outputs(logits, boxes, labels, width, height, threshold):
             break
         q, cls = divmod(int(index),probs.shape[1])
         x,y,w,h = (float(v) for v in boxes[0,q])
-        xyxy = [(x-w/2)*width,(y-h/2)*height,(x+w/2)*width,(y+h/2)*height]
-        detections.append({"label_id":cls,"label":labels[str(cls)],"score":conf,"xyxy":xyxy})
+        x1, x2 = np.clip([(x - w / 2) * width, (x + w / 2) * width], 0, width)
+        y1, y2 = np.clip([(y - h / 2) * height, (y + h / 2) * height], 0, height)
+        if x1 >= x2 or y1 >= y2:
+            continue
+        detections.append({"label_id":cls,"label":labels[str(cls)],"score":conf,"xyxy":[float(x1),float(y1),float(x2),float(y2)]})
     return detections
 
 def infer(args):

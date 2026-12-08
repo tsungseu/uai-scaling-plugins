@@ -4,16 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scaling-me"
-version = "0.2.0"
+version = "0.3.0"
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
-dependencies = ["onnxruntime>=1.17,<2", "numpy>=1.22,<2", "Pillow", "PyYAML", "opencv-python-headless<4.12", "pypcd4>=1.3,<2", "av>=12", "mcap>=1.2,<2", "mcap-protobuf-support", "foxglove-schemas-protobuf"]
+dependencies = ["onnxruntime>=1.17,<2", "numpy>=1.24,<3", "Pillow", "PyYAML", "opencv-python-headless>=4.8", "pypcd4>=1.3,<2", "av>=12", "mcap>=1.2,<2", "mcap-protobuf-support", "foxglove-schemas-protobuf"]
 
 [project.scripts]
 scaling-me = "scaling_me.cli:main"
 
 [project.optional-dependencies]
-lidar = ["onnxruntime>=1.17,<2"]
+lidar = []
+prepare = ["huggingface_hub", "torch", "transformers", "timm", "safetensors", "onnx"]
+dev = ["onnx"]
 
 [tool.setuptools]
 packages = ["scaling_me", "scaling_me.templates", "scaling_me.sensors"]

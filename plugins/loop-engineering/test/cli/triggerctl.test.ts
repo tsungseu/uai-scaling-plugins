@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -261,4 +261,14 @@ test("proposal and adoption CLI capabilities preserve coordinated denial and exp
     assert.equal(result.persistence, "persistent", restriction);
     assert.partialDeepStrictEqual(result.capabilities, { control_write: true, source_write: false, proposal: false, knowledge_adoption: adoption });
   }
+});
+
+test("bundled openai.yaml default_prompt activates as persistent read-only REVIEW without downgrading to session-only", async () => {
+  const yaml = await readFile(join(repositoryRoot, "skills", "loop-engineering", "agents", "openai.yaml"), "utf8");
+  const match = /^\s*default_prompt:\s*"([^"]+)"\s*$/mu.exec(yaml);
+  assert.ok(match?.[1], "default_prompt must be present in openai.yaml");
+  const result = await classify(match[1]);
+  assert.equal(result.persistence, "persistent");
+  assert.equal(result.task_kind, "REVIEW");
+  assert.partialDeepStrictEqual(result.capabilities, { control_write: true, source_write: false });
 });

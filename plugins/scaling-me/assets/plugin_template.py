@@ -188,7 +188,7 @@ class Plugin:
         clip, output = Path(clip).resolve(), Path(output).resolve()
         if stage not in ("full", "detect"):
             raise ValueError("stage: expected full or detect")
-        if output == clip or output in clip.parents:
+        if output == clip or output in clip.parents or (stage == "full" and output.is_relative_to(clip)):
             raise ValueError("output must be a separate result directory")
         try:
             self.configure()

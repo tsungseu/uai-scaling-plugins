@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { LoopError } from "../contracts/domain.js";
+import { captureProcess, trustedGitExecutable } from "./trusted-git.js";
 const LOOP_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 const GIT_REPOSITORY_ENVIRONMENT_KEYS = new Set([
     "GIT_DIR",
@@ -64,7 +64,9 @@ export function resolveLayout(workspace, loopId) {
 function comparablePath(path) {
     return process.platform === "win32" ? path.toLowerCase() : path;
 }
-async function resolveThroughExistingParent(path) {
+async function resolveThroughExistingParent(path, hops = 0) {
+    if (hops > 40)
+        throw new Error(`Too many symbolic links while resolving: ${path}`);
     let current = path;
     const missingSegments = [];
     for (;;) {
@@ -75,6 +77,19 @@ async function resolveThroughExistingParent(path) {
         catch (error) {
             if (error.code !== "ENOENT")
                 throw error;
+            let linkStat = null;
+            try {
+                linkStat = await lstat(current);
+            }
+            catch (lstatError) {
+                if (lstatError.code !== "ENOENT")
+                    throw lstatError;
+            }
+            if (linkStat?.isSymbolicLink()) {
+                const target = await readlink(current);
+                const next = resolve(dirname(current), target, ...missingSegments.reverse());
+                return resolveThroughExistingParent(next, hops + 1);
+            }
             const parent = dirname(current);
             if (parent === current)
                 throw error;
@@ -95,12 +110,27 @@ export async function assertContained(root, candidate) {
 }
 /** Dedicated artifact stores may not alias Loop/evidence paths, even inside the workspace. */
 export async function assertDedicatedPath(workspace, candidate) {
+    const resolvedWorkspace = resolve(workspace);
+    const canonicalWorkspace = await realpath(resolvedWorkspace);
     await assertContained(workspace, candidate);
-    const rel = relative(resolve(workspace), resolve(candidate));
-    if (rel.startsWith("..") || isAbsolute(rel))
-        throw new LoopError("SCHEMA_INVALID", "Artifact path is outside the workspace.");
-    let current = resolve(workspace);
-    for (const component of rel.split(/[\\/]/u)) {
+    const resolvedCandidate = isAbsolute(candidate) ? resolve(candidate) : resolve(resolvedWorkspace, candidate);
+    const sep = process.platform === "win32" ? "\\" : "/";
+    const isOutside = (value) => value === ".." || value.startsWith(`..${sep}`) || isAbsolute(value);
+    let rel = relative(comparablePath(resolvedWorkspace), comparablePath(resolvedCandidate));
+    let walkRel = relative(resolvedWorkspace, resolvedCandidate);
+    if (isOutside(rel)) {
+        rel = relative(comparablePath(canonicalWorkspace), comparablePath(resolvedCandidate));
+        walkRel = relative(canonicalWorkspace, resolvedCandidate);
+        if (isOutside(rel)) {
+            throw new LoopError("SCHEMA_INVALID", "Artifact path is outside the workspace.");
+        }
+    }
+    if (rel === "")
+        return;
+    let current = canonicalWorkspace;
+    for (const component of walkRel.split(/[\\/]/u)) {
+        if (component === "" || component === ".")
+            continue;
         current = join(current, component);
         try {
             if ((await lstat(current)).isSymbolicLink())
@@ -122,52 +152,58 @@ function gitProbeEnvironment() {
                 pollutedKeys.push(normalizedKey);
             continue;
         }
-        if (normalizedKey !== "LANG" && normalizedKey !== "LC_ALL")
+        if (normalizedKey !== "LANG" && normalizedKey !== "LC_ALL" && normalizedKey !== "LANGUAGE")
             env[key] = value;
     }
     env.LANG = "C";
     env.LC_ALL = "C";
     return { env, pollutedKeys: [...new Set(pollutedKeys)].sort() };
 }
-function gitCommonDirectory(workspace, environment) {
-    return new Promise((resolvePromise) => {
-        let settled = false;
-        const settle = (result) => {
-            if (settled)
-                return;
-            settled = true;
-            resolvePromise(result);
-        };
-        const child = spawn("git", ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-            env: environment,
-            stdio: ["ignore", "pipe", "pipe"],
-            windowsHide: true,
-        });
-        const stdoutChunks = [];
-        const stderrChunks = [];
-        child.stdout.on("data", (chunk) => stdoutChunks.push(chunk));
-        child.stderr.on("data", (chunk) => stderrChunks.push(chunk));
-        child.on("error", (error) => settle({
+async function gitCommonDirectory(workspace, environment) {
+    if ((environment.PATH ?? "") === "" && process.env.PAI_LOOP_GIT_PATH === undefined) {
+        return {
             kind: "FAILED",
-            details: { cause: error.message, error_code: error.code ?? "UNKNOWN" },
-        }));
-        child.on("close", (code) => {
-            const stderr = Buffer.concat(stderrChunks).toString("utf8").replace(/[\r\n]+$/u, "");
-            if (code !== 0) {
-                if (/\bnot a git repository\b/iu.test(stderr)) {
-                    settle({ kind: "NOT_REPOSITORY" });
-                }
-                else {
-                    settle({ kind: "FAILED", details: { exit_code: code, stderr } });
-                }
-                return;
-            }
-            const output = Buffer.concat(stdoutChunks).toString("utf8").replace(/[\r\n]+$/u, "");
-            settle(output === ""
-                ? { kind: "FAILED", details: { exit_code: code, stderr, cause: "Git returned an empty common directory." } }
-                : { kind: "FOUND", path: output });
+            details: { cause: "PATH is empty; Git cannot be resolved.", error_code: "ENOENT" },
+        };
+    }
+    let executable;
+    try {
+        executable = await trustedGitExecutable(workspace);
+    }
+    catch (error) {
+        return {
+            kind: "FAILED",
+            details: { cause: error instanceof Error ? error.message : String(error), error_code: error.code ?? "UNKNOWN" },
+        };
+    }
+    try {
+        const result = await captureProcess(executable, ["--no-optional-locks", "-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+            env: environment,
+            timeoutMs: 10_000,
+            maxStdoutBytes: 1024 * 1024,
+            maxStderrBytes: 1024 * 1024,
         });
-    });
+        if (result.timedOut) {
+            return { kind: "FAILED", details: { cause: "Git common-dir probe timed out.", exit_code: result.code } };
+        }
+        const stderr = result.stderr.toString("utf8").replace(/[\r\n]+$/u, "");
+        if (result.code !== 0) {
+            if (/\bnot a git repository\b/iu.test(stderr)) {
+                return { kind: "NOT_REPOSITORY" };
+            }
+            return { kind: "FAILED", details: { exit_code: result.code, stderr } };
+        }
+        const output = result.stdout.toString("utf8").replace(/[\r\n]+$/u, "");
+        return output === ""
+            ? { kind: "FAILED", details: { exit_code: result.code, stderr, cause: "Git returned an empty common directory." } }
+            : { kind: "FOUND", path: output };
+    }
+    catch (error) {
+        return {
+            kind: "FAILED",
+            details: { cause: error instanceof Error ? error.message : String(error), error_code: error.code ?? "UNKNOWN" },
+        };
+    }
 }
 async function hasGitMarker(workspace) {
     let current = workspace;

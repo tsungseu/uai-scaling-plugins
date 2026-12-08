@@ -20,7 +20,7 @@ ROLES = {"det", "weather", "lanes", "scenario", "domain", "lamp"}
 
 
 def source_times(m):
-    root = Path(m["source"])
+    root = Path(m["source"]).resolve(strict=True)
     for name, digest in m["inputs"].items():
         p = (root / name).resolve()
         require(p.is_relative_to(root) and sha(p) == digest, f"source file mismatch: {name}")

@@ -8,9 +8,10 @@ import { ANALYSIS_PROVIDER_SCHEMA_FILE, analysisDependency, analysisProviderOutp
 import type { AnalysisReceipt } from "../contracts/analysis-workflow.js";
 import { readCurrentSourceSnapshot } from "../core/subject-snapshot.js";
 import { assertAnalysisReadiness } from "../core/analysis-validation.js";
-import { parseLoopId } from "../core/paths.js";
+import { parseLoopId, resolveCoordinationRoot } from "../core/paths.js";
 import { reserveChildSlot, prepareChildSpawn, startChildSlot, releaseChildSlot, readChildSlots, cancelReservedChildSlot } from "../core/child-slots.js";
 import { assertManagedProcessAvailable, spawnManagedProcess } from "../core/managed-process.js";
+import { userInfo } from "node:os";
 import { mkdir, open, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -196,7 +197,19 @@ async function runIndependentSession(request: ReviewSessionRequest, analysis?: A
     }
     await observe("task", undefined, "queued");
     await prepareChildSpawn(slotWorkspace, slot);
-    const managed = await spawnManagedProcess("codex", argv, { cwd: workspace });
+    const externalReadOnlyRoots = [
+      join(userInfo().homedir, ".local", "state", "physical-ai-loop-engineering"),
+    ];
+    try {
+      const coordinationRoot = await resolveCoordinationRoot(slotWorkspace);
+      const relCoord = relative(workspace, coordinationRoot);
+      if (relCoord === ".." || relCoord.startsWith(`..${sep}`) || isAbsolute(relCoord)) {
+        externalReadOnlyRoots.push(coordinationRoot);
+      }
+    } catch {
+      // Best-effort defense-in-depth pinning; Codex read-only sandbox remains enforced.
+    }
+    const managed = await spawnManagedProcess("codex", argv, { cwd: workspace, externalReadOnlyRoots });
     execution = await new Promise((resolvePromise, rejectPromise) => {
       const child = managed.child;
       let bytes = 0;
@@ -223,7 +236,15 @@ async function runIndependentSession(request: ReviewSessionRequest, analysis?: A
           else for (const event of collector.push(chunk)) await observe(event.kind, event.message, undefined, event);
         });
       };
-      child.on("spawn", () => enqueue(async () => {
+      let settled = false;
+      const failExecution = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        enqueue(() => observe("task", String(error), "failed"));
+        void pending.then(() => rejectPromise(error));
+      };
+      void managed.spawned.then(() => enqueue(async () => {
         const proof = await managed.proof;
         await startChildSlot(slotWorkspace, slot, { pid: child.pid!, processGroup: true, namespaceInitPid: proof.namespaceInitPid });
         const registered = (await readChildSlots(slotWorkspace)).find(entry => entry.slot_id === slot.slot_id);
@@ -231,11 +252,13 @@ async function runIndependentSession(request: ReviewSessionRequest, analysis?: A
         managedIdentity = { outer_pid: child.pid!, namespace_init_pid: proof.namespaceInitPid, namespace_id: registered.namespace_proof.namespace_id, init_identity: registered.namespace_proof.init_identity };
         await observe("task", undefined, "running");
         child.stdin.end(prompt);
-      }));
+      }), failExecution);
       child.stdout.on("data", (chunk: Buffer) => collect("stdout", chunk));
       child.stderr.on("data", (chunk: Buffer) => collect("stderr", chunk));
-      child.on("error", (error) => { clearTimeout(timer); enqueue(() => observe("task", String(error), "failed")); void pending.then(() => rejectPromise(error)); });
-      child.on("close", (code, signal) => {
+      child.on("error", failExecution);
+      void managed.closed.then(({ code, signal }) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         void pending.then(() => resolvePromise({ code, signal, timedOut, streamError }));
       });

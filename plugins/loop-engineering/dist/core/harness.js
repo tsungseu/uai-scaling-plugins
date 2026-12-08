@@ -58,7 +58,7 @@ function globToRegExp(pattern) {
     }
     return new RegExp(`${source}$`, "u");
 }
-function matchesAnyGlob(path, patterns) {
+export function matchesAnyGlob(path, patterns) {
     const normalized = path.replace(/\\/gu, "/");
     return patterns.some((pattern) => globToRegExp(pattern).test(normalized));
 }

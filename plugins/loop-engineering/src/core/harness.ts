@@ -158,7 +158,7 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(`${source}$`, "u");
 }
 
-function matchesAnyGlob(path: string, patterns: readonly string[]): boolean {
+export function matchesAnyGlob(path: string, patterns: readonly string[]): boolean {
   const normalized = path.replace(/\\/gu, "/");
   return patterns.some((pattern) => globToRegExp(pattern).test(normalized));
 }

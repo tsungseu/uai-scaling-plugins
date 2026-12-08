@@ -33,7 +33,7 @@
 
 **LiDAR 实片使用 CenterPoint Tiny。** 在发布方的 [固定版本 tiny 目录](https://huggingface.co/AutowareFoundation/lidar_centerpoint/tree/494c8171def40bd36cc2feb323e0a5acbfab132b/tiny) 下载 [pillar encoder](https://huggingface.co/AutowareFoundation/lidar_centerpoint/resolve/494c8171def40bd36cc2feb323e0a5acbfab132b/tiny/pts_voxel_encoder.onnx)、[backbone 与检测头](https://huggingface.co/AutowareFoundation/lidar_centerpoint/resolve/494c8171def40bd36cc2feb323e0a5acbfab132b/tiny/pts_backbone_neck_head.onnx) 及同目录的两个 YAML 配置。
 
-3D 附件清单另外收录五个候选版本。0.2.0 使用这些链接核对附件内容，实际执行的检测器为上面的 Tiny。[bevfusion_lidar](https://huggingface.co/AutowareFoundation/bevfusion/tree/e1bf164b909d3c6c2642012f9b5ee4d827753220)、[pointpillars_nuscenes](https://huggingface.co/torch-pointcloud/pointpillars-multihead.nuscenes.openpcdet/tree/9d042915c2c762f3c4f395a3eeb3093c1f769524)、[centerpoint_voxel](https://huggingface.co/torch-pointcloud/centerpoint-voxel0075.nuscenes.mmdet3d/tree/ec4a05c4186e1cd1c7833fefaedcc65904ca0cc8)、[voxelnext](https://huggingface.co/torch-pointcloud/voxelnext.nuscenes.openpcdet/tree/f809939e7a253a4045b5329325c3d2f466cf5ec5)、[transfusion_l](https://huggingface.co/torch-pointcloud/transfusion-lidar.nuscenes.openpcdet/tree/f84cde21c7343704c4249705ab47d205bdb1c011)。
+3D 附件清单另外收录五个候选版本。0.3.0 使用这些链接核对附件内容，实际执行的检测器为上面的 Tiny。[bevfusion_lidar](https://huggingface.co/AutowareFoundation/bevfusion/tree/e1bf164b909d3c6c2642012f9b5ee4d827753220)、[pointpillars_nuscenes](https://huggingface.co/torch-pointcloud/pointpillars-multihead.nuscenes.openpcdet/tree/9d042915c2c762f3c4f395a3eeb3093c1f769524)、[centerpoint_voxel](https://huggingface.co/torch-pointcloud/centerpoint-voxel0075.nuscenes.mmdet3d/tree/ec4a05c4186e1cd1c7833fefaedcc65904ca0cc8)、[voxelnext](https://huggingface.co/torch-pointcloud/voxelnext.nuscenes.openpcdet/tree/f809939e7a253a4045b5329325c3d2f466cf5ec5)、[transfusion_l](https://huggingface.co/torch-pointcloud/transfusion-lidar.nuscenes.openpcdet/tree/f84cde21c7343704c4249705ab47d205bdb1c011)。
 
 ## 为新数据集出标
 
@@ -51,14 +51,14 @@ scaling-me "$DATASET" --output "$RESULT"
 scaling-me verify "$RESULT"
 ```
 
-详见 [离线预刷指南](references/offline.md)。
+详见 [离线预刷指南](skills/scaling-me/references/offline.md)。
 
 
 在新终端中进入同一源码根目录、激活上述虚拟环境并设置相同的 XDG_CONFIG_HOME。为自己的数据出标后，使用结果目录生成的布局，以匹配实际相机与点云。严格回读需要保留原始输入、模型和绑定清单。
 
 ## 开发和复验
 
-以整个 `scaling-me/` 目录作为用户级 Skill。Agent 指令见 [SKILL.md](SKILL.md)。Python CLI 使用已安装的发行包，其中安装器将 assets 映射为 scaling_me.templates。修改代码后先重新安装，再从项目根目录运行：
+以 `plugins/scaling-me/` 作为 Codex 插件包通过仓库市场安装（`codex plugin add scaling-me@uai-scaling-plugins`）。Agent 指令见 [SKILL.md](skills/scaling-me/SKILL.md)。Python CLI 使用已安装的发行包，其中安装器将 assets 映射为 scaling_me.templates。修改代码后先重新安装，再从项目根目录运行：
 
 ```bash
 python -m pip install .

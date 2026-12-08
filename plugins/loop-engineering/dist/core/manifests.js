@@ -7,6 +7,7 @@ import { LoopError, sha256Hex, } from "../contracts/domain.js";
 import { atomicWriteFile, atomicWriteJson, canonicalJsonBytes } from "./atomic-json.js";
 import { assertContained } from "./paths.js";
 import { validateSchema } from "./schema.js";
+import { captureProcess as capture, emptyHooksDirectory, gitEnvironment, nullDevice, trustedGitExecutable, } from "./trusted-git.js";
 export const CONTROL_EXCLUSIONS = [".git", ".ai-loop", ".codegraph"];
 export const SOURCE_INCLUSIONS = [
     "src/**/*.ts",
@@ -38,7 +39,7 @@ function schemaError(message, details = {}) {
 function compareText(left, right) {
     return left < right ? -1 : left > right ? 1 : 0;
 }
-function normalizeRelativePath(path) {
+export function normalizeRelativePath(path) {
     const normalized = path.replace(/\\/gu, "/").replace(/^\.\//u, "").replace(/\/+$/u, "");
     const segments = normalized.split("/");
     if (normalized === ""
@@ -110,174 +111,6 @@ function inclusionMatcher(patterns) {
         throw schemaError("A manifest requires at least one inclusion pattern.");
     const expressions = patterns.map((pattern) => globExpression(pattern));
     return (path) => expressions.some((expression) => expression.test(path));
-}
-function nullDevice() {
-    return process.platform === "win32" ? "NUL" : "/dev/null";
-}
-let emptyHooksDirectoryPromise;
-async function emptyHooksDirectory() {
-    if (emptyHooksDirectoryPromise === undefined) {
-        emptyHooksDirectoryPromise = (async () => {
-            const { mkdtemp } = await import("node:fs/promises");
-            const { tmpdir } = await import("node:os");
-            return mkdtemp(join(tmpdir(), "pai-git-hooks-"));
-        })();
-    }
-    return emptyHooksDirectoryPromise;
-}
-function gitEnvironment(executable) {
-    const environment = {
-        LANG: "C",
-        LC_ALL: "C",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: nullDevice(),
-        GIT_CONFIG_SYSTEM: nullDevice(),
-        GIT_OPTIONAL_LOCKS: "0",
-        GIT_PAGER: "cat",
-        GIT_TERMINAL_PROMPT: "0",
-    };
-    for (const key of ["SystemRoot", "WINDIR", "TEMP", "TMP", "ComSpec", "PATHEXT"]) {
-        if (process.env[key] !== undefined)
-            environment[key] = process.env[key];
-    }
-    const gitBin = dirname(executable);
-    const gitRoot = dirname(dirname(gitBin));
-    const pathParts = [gitBin, join(gitRoot, "cmd"), join(gitRoot, "usr", "bin"), join(gitRoot, "mingw64", "bin")]
-        .filter((part, index, values) => values.indexOf(part) === index);
-    environment.PATH = pathParts.join(process.platform === "win32" ? ";" : ":");
-    return environment;
-}
-function capture(command, args, options = {}) {
-    return new Promise((resolvePromise, rejectPromise) => {
-        const child = spawn(command, args, {
-            cwd: options.cwd,
-            env: options.env,
-            shell: false,
-            windowsHide: true,
-            stdio: ["ignore", "pipe", "pipe"],
-        });
-        const stdout = [];
-        const stderr = [];
-        let stdoutBytes = 0;
-        let stderrBytes = 0;
-        let overflow;
-        const onChunk = (stream, chunk) => {
-            if (overflow !== undefined)
-                return;
-            const limit = stream === "stdout"
-                ? options.maxStdoutBytes ?? GIT_CAPTURE_LIMIT_BYTES
-                : options.maxStderrBytes ?? GIT_CAPTURE_LIMIT_BYTES;
-            const next = (stream === "stdout" ? stdoutBytes : stderrBytes) + chunk.byteLength;
-            if (next > limit) {
-                overflow = stream;
-                try {
-                    child.stdout?.destroy();
-                    child.stderr?.destroy();
-                    child.kill("SIGKILL");
-                }
-                catch {
-                    // Best-effort termination after a saturated capture pipe.
-                }
-                return;
-            }
-            if (stream === "stdout") {
-                stdoutBytes = next;
-                stdout.push(chunk);
-            }
-            else {
-                stderrBytes = next;
-                stderr.push(chunk);
-            }
-        };
-        child.stdout.on("data", (chunk) => onChunk("stdout", chunk));
-        child.stderr.on("data", (chunk) => onChunk("stderr", chunk));
-        child.on("error", rejectPromise);
-        child.on("close", (code, signal) => {
-            if (overflow !== undefined) {
-                rejectPromise(schemaError(`Process ${overflow} exceeded its capture limit.`, { command, stream: overflow }));
-                return;
-            }
-            resolvePromise({ stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr), code, signal });
-        });
-    });
-}
-let cachedGitExecutable;
-async function pathLookupAbsoluteGit() {
-    const pathEnv = process.env.PATH ?? "";
-    const separator = process.platform === "win32" ? ";" : ":";
-    const names = process.platform === "win32" ? ["git.exe", "git.cmd", "git"] : ["git"];
-    for (const directory of pathEnv.split(separator)) {
-        if (directory === "")
-            continue;
-        for (const name of names) {
-            const candidate = join(directory, name);
-            try {
-                const canonical = await realpath(candidate);
-                if ((await stat(canonical)).isFile())
-                    return canonical;
-            }
-            catch (error) {
-                if (error.code !== "ENOENT")
-                    throw error;
-            }
-        }
-    }
-    return undefined;
-}
-async function resolveTrustedGitExecutable() {
-    const override = process.env.PAI_LOOP_GIT_PATH;
-    if (override !== undefined && !isAbsolute(override)) {
-        throw schemaError("The configured Git executable must be an absolute path.");
-    }
-    if (cachedGitExecutable !== undefined && cachedGitExecutable.override === override) {
-        return cachedGitExecutable.path;
-    }
-    const candidates = override === undefined
-        ? process.platform === "win32"
-            ? [
-                process.env.LOCALAPPDATA === undefined ? "" : join(process.env.LOCALAPPDATA, "Programs", "Git", "mingw64", "bin", "git.exe"),
-                process.env.ProgramFiles === undefined ? "" : join(process.env.ProgramFiles, "Git", "mingw64", "bin", "git.exe"),
-                process.env.LOCALAPPDATA === undefined ? "" : join(process.env.LOCALAPPDATA, "Programs", "Git", "cmd", "git.exe"),
-                process.env.ProgramFiles === undefined ? "" : join(process.env.ProgramFiles, "Git", "cmd", "git.exe"),
-            ]
-            : process.platform === "darwin"
-                ? ["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git", "/opt/local/bin/git"]
-                : ["/usr/bin/git", "/usr/local/bin/git", "/usr/lib/git-core/git"]
-        : [override];
-    for (const candidate of candidates) {
-        if (candidate === "")
-            continue;
-        try {
-            const canonical = await realpath(candidate);
-            if (!(await stat(canonical)).isFile())
-                continue;
-            cachedGitExecutable = { override, path: canonical };
-            return canonical;
-        }
-        catch (error) {
-            if (error.code !== "ENOENT")
-                throw error;
-        }
-    }
-    if (override === undefined) {
-        const fromPath = await pathLookupAbsoluteGit();
-        if (fromPath !== undefined) {
-            cachedGitExecutable = { override, path: fromPath };
-            return fromPath;
-        }
-    }
-    throw schemaError("A trusted absolute Git executable could not be resolved.", {
-        override_configured: override !== undefined,
-        platform: process.platform,
-    });
-}
-async function trustedGitExecutable(root) {
-    const canonical = await resolveTrustedGitExecutable();
-    const containment = relative(root, canonical);
-    if (containment === "" || (!containment.startsWith("..") && !isAbsolute(containment))) {
-        throw schemaError("The Git executable cannot be resolved from inside the repository.", { path: canonical });
-    }
-    return canonical;
 }
 async function git(root, args) {
     const executable = await trustedGitExecutable(root);

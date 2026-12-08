@@ -104,7 +104,7 @@ checkpoint 支持 ANALYZING 与中文内容；单个账本事务原子提交 che
 
 ## 本地安装与更新
 
-插件 ID 为 `loop-engineering`，显示名称为 Loop Engineering。在源码目录运行 `python3 tooling/sync-native-agents.py --apply`，按归属摘要、冲突检查与备份协调插件自有原生代理配置，保留无关配置。随后使用官方 plugin-creator 的 `read_marketplace_name.py` 与 `update_plugin_cachebuster.py`，再通过 `codex plugin add loop-engineering@personal` 更新 personal marketplace 安装。辅助脚本位置从当前安装的 plugin-creator Skill 解析，不写死缓存版本。manifest 可在基础版本 0.8.1 后附 `+codex.<timestamp>` 缓存后缀。更新后新建 Codex 线程加载。旧 `install-local.py` 迁移流程已移除。
+插件 ID 为 `loop-engineering`，显示名称为 Loop Engineering。在源码目录运行 `python3 tooling/sync-native-agents.py --apply`，按归属摘要、冲突检查与备份协调插件自有原生代理配置，保留无关配置。随后使用官方 plugin-creator 的 `read_marketplace_name.py` 与 `update_plugin_cachebuster.py`，再通过 `codex plugin add loop-engineering@uai-scaling-plugins` 更新本仓库 marketplace 安装。辅助脚本位置从当前安装的 plugin-creator Skill 解析，不写死缓存版本。manifest 可在基础版本 0.8.1 后附 `+codex.<timestamp>` 缓存后缀。更新后新建 Codex 线程加载。旧 `install-local.py` 迁移流程已移除。
 
 ## 环境要求与验证
 

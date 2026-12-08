@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { access, readFile, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { access, readFile, realpath, stat } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 class UsageError extends Error {
     details;
@@ -166,15 +166,74 @@ async function inspectIndexHealth(workspace) {
         return { present: true, healthy: false, reasons: ["codegraph status returned non-JSON"] };
     }
 }
-function runCodegraph(workspace, args, timeoutMs) {
+const WINDOWS_CMD_META_PATTERN = /[&|<>^%\r\n"]/u;
+async function resolveWindowsCodegraphCommand() {
+    const pathEnv = process.env.PATH ?? "";
+    const pathext = (process.env.PATHEXT ?? ".EXE;.CMD;.BAT")
+        .split(";")
+        .map((entry) => entry.trim().toLowerCase())
+        .filter((entry) => entry.startsWith("."));
+    const candidates = pathext.length > 0 ? pathext : [".exe", ".cmd", ".bat"];
+    for (const directory of pathEnv.split(";")) {
+        const trimmed = directory.trim().replace(/^"|"$/gu, "");
+        if (!trimmed)
+            continue;
+        for (const ext of candidates) {
+            const candidate = join(trimmed, `codegraph${ext}`);
+            try {
+                const canonical = await realpath(candidate);
+                if ((await stat(canonical)).isFile()) {
+                    const suffix = extname(canonical).toLowerCase();
+                    return { command: canonical, isBatch: suffix === ".cmd" || suffix === ".bat" };
+                }
+            }
+            catch (error) {
+                if (error.code !== "ENOENT")
+                    throw error;
+            }
+        }
+    }
+    return null;
+}
+function quoteCmdToken(token) {
+    return `"${token}"`;
+}
+async function runCodegraph(workspace, args, timeoutMs) {
+    let command = "codegraph";
+    let spawnArgs = [...args];
+    let windowsVerbatimArguments = false;
+    if (process.platform === "win32") {
+        const resolved = await resolveWindowsCodegraphCommand();
+        if (resolved === null) {
+            return { exitCode: null, stdout: "", stderr: "codegraph executable was not found on PATH." };
+        }
+        if (resolved.isBatch) {
+            for (const token of [resolved.command, ...args]) {
+                if (WINDOWS_CMD_META_PATTERN.test(token)) {
+                    return {
+                        exitCode: null,
+                        stdout: "",
+                        stderr: "Refusing to invoke Windows batch shim with shell metacharacters in arguments.",
+                    };
+                }
+            }
+            command = process.env.ComSpec ?? "cmd.exe";
+            const cmdLine = [quoteCmdToken(resolved.command), ...args.map(quoteCmdToken)].join(" ");
+            spawnArgs = ["/d", "/s", "/c", `"${cmdLine}"`];
+            windowsVerbatimArguments = true;
+        }
+        else {
+            command = resolved.command;
+        }
+    }
     return new Promise((resolvePromise) => {
-        const child = spawn("codegraph", [...args], {
+        const child = spawn(command, spawnArgs, {
             cwd: workspace,
             env: process.env,
             stdio: ["ignore", "pipe", "pipe"],
             windowsHide: true,
-            // Windows PATHEXT resolution for .cmd shims requires a shell.
-            shell: process.platform === "win32",
+            windowsVerbatimArguments,
+            shell: false,
         });
         let stdout = "";
         let stderr = "";

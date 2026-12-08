@@ -470,7 +470,9 @@ function renderNativeAgent(name, profile, model) {
         "Use only the model selected by the routing policy with high reasoning. Do not substitute another model.",
         "Do not dispatch agents recursively, write the shared ledger, operate hardware, or expand authority.",
         profile.source_access === "read-only"
-            ? "Remain source read-only. Independent reviews must run in a separately started read-only Codex session; this role file does not enforce a sandbox. Return findings to the coordinator. Do not run agentctl review from a reviewer."
+            ? (profile.role === "explorer"
+                ? "Remain source read-only. Follow CodeGraph-first repository exploration and cite exact file paths and line ranges. Return structured exploration findings to the coordinator without modifying source or ledger files."
+                : "Remain source read-only. Independent reviews must run in a separately started read-only Codex session; this role file does not enforce a sandbox. Return findings to the coordinator. Do not run agentctl review from a reviewer.")
             : "Writes require current H1, work item, worktree, WaveInput, lease, attempt and fencing token. Follow the assigned role brief and stop on missing bindings.",
         "Plan and session-only reviews use H0 or an ephemeral read-only brief; an H1 must not be required before Plan Review.",
         `Required evidence: ${profile.evidence_requirements.join(", ")}. Stop conditions: ${profile.stop_conditions.join(", ")}.`,

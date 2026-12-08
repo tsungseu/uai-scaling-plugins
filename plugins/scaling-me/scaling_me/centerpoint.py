@@ -1,7 +1,7 @@
 """Offline, single-sweep CenterPoint Tiny v4.1 adapter for the supplied HF bundle."""
 from hashlib import sha256
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
 import numpy as np
@@ -13,6 +13,28 @@ from .templates.annotations import iou
 CATEGORIES = ("UNKNOWN", "CAR", "TRUCK", "BUS", "TRAILER", "MOTORBIKE", "BICYCLE", "PEDESTRIAN")
 
 
+MAX_METADATA_BYTES = 4 * 1024 * 1024
+MAX_EXTRA_MEMBER_BYTES = 16 * 1024 * 1024
+
+
+def _read_bounded(archive, name, limit):
+    with archive.open(name) as stream:
+        data = stream.read(limit + 1)
+    require(len(data) <= limit, f"archive member exceeds size limit: {name}")
+    return data
+
+
+def _stream_hash_and_size(archive, name, max_bytes):
+    digest = sha256()
+    total = 0
+    with archive.open(name) as stream:
+        while chunk := stream.read(1024 * 1024):
+            total += len(chunk)
+            require(total <= max_bytes, f"archive member exceeds size bound: {name}")
+            digest.update(chunk)
+    return digest.hexdigest(), total
+
+
 def bind_bundle(path):
     path = Path(path).resolve(strict=True)
     digest = sha(path)
@@ -20,21 +42,32 @@ def bind_bundle(path):
         names = archive.namelist()
         require(len(names) == len(set(names)), "duplicate ZIP member")
         sums = {}
-        for line in archive.read("SHA256SUMS.txt").decode().splitlines():
+        for line in _read_bounded(archive, "SHA256SUMS.txt", MAX_METADATA_BYTES).decode("utf-8").splitlines():
             checksum, name = line.split("  ", 1)
             require(name not in sums, f"duplicate archive checksum: {name}")
             sums[name] = checksum
         require(set(names) == set(sums) | {"SHA256SUMS.txt"}, "incomplete archive inventory")
-        for name, checksum in sums.items():
-            require(sha256(archive.read(name)).hexdigest() == checksum, f"archive checksum: {name}")
-        lock = json.loads(archive.read("hf_models.lock.json"))
+        lock_bytes = _read_bounded(archive, "hf_models.lock.json", MAX_METADATA_BYTES)
+        require(
+            "hf_models.lock.json" in sums and sha256(lock_bytes).hexdigest() == sums["hf_models.lock.json"],
+            "archive checksum: hf_models.lock.json",
+        )
+        lock = json.loads(lock_bytes)
+        expected_entries = {}
         for model in lock["models"].values():
             for entry in model["files"]:
                 name = entry["local_path"]
-                require(
-                    sums[name] == entry["sha256"] and archive.getinfo(name).file_size == entry["bytes"],
-                    name,
-                )
+                require(name in sums and sums[name] == entry["sha256"], name)
+                expected_entries[name] = entry
+        for name, checksum in sums.items():
+            if name == "hf_models.lock.json":
+                continue
+            entry = expected_entries.get(name)
+            limit = entry["bytes"] if entry is not None else MAX_EXTRA_MEMBER_BYTES
+            actual_hash, actual_bytes = _stream_hash_and_size(archive, name, limit)
+            require(actual_hash == checksum, f"archive checksum: {name}")
+            if entry is not None:
+                require(actual_bytes == entry["bytes"], name)
         item = lock["models"]["centerpoint_tiny"]
         require(sha(path) == digest, "3D bundle changed during verification")
         return dict(
@@ -104,20 +137,24 @@ def decode(outputs, params, remap):
         box = np.array([*xy[j], height[0, y, x], length, w, h, np.arctan2(np.sin(yaw), np.cos(yaw))])
         require(np.isfinite(box).all() and (box[3:6] > 0).all(), "invalid CenterPoint box")
         candidates.append((names[cls], conf, box, None))
-    circles, accepted = [], []
+    # Stage 1: Circle NMS (0.5 m center distance).
+    circles = []
     for entry in sorted(candidates, key=lambda r: -r[1]):
-        name, conf, box, _ = entry
-        distances = [np.linalg.norm(other[2][:2] - box[:2]) for other in circles]
-        if any(d < 0.5 for d in distances):
+        if any(np.linalg.norm(other[2][:2] - entry[2][:2]) < 0.5 for other in circles):
             continue
+        circles.append(entry)
+    # Stage 2: BEV IoU NMS strictly against Stage-2 accepted survivors (prevents ghost suppression).
+    accepted_raw, accepted = [], []
+    for entry in circles:
+        name, conf, box, _ = entry
         overlap = any(
-            d <= 10
+            np.linalg.norm(other[2][:2] - box[:2]) <= 10
             and (name == other[0] or "PEDESTRIAN" not in (name, other[0]))
             and iou(box, other[2]) > 0.1
-            for d, other in zip(distances, circles)
+            for other in accepted_raw
         )
-        circles.append(entry)
         if not overlap:
+            accepted_raw.append(entry)
             area = box[3] * box[4]
             src = CATEGORIES.index(name)
             for idx in range(len(CATEGORIES)):
@@ -143,7 +180,7 @@ class Tiny:
                 for f in item["files"]
                 if f["repo_path"].endswith("ml_package.param.yaml")
             )
-            folder = Path(cfg).parent
+            folder = PurePosixPath(cfg).parent
 
             def params(name):
                 return yaml.safe_load(archive.read(str(name)))["/**"]["ros__parameters"]

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import stat
 import tempfile
 from pathlib import Path
 
@@ -10,25 +11,38 @@ def require(condition, message):
         raise ValueError(str(message))
 
 
+def _regular_file(path):
+    p = Path(path)
+    st = p.stat()
+    require(stat.S_ISREG(st.st_mode), f"expected a regular file: {p}")
+    return p
+
+
 def read(path):
-    return json.loads(Path(path).read_bytes())
+    return json.loads(_regular_file(path).read_bytes())
 
 
 def save(path, value):
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
-        try:
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, delete=False
+        ) as f:
+            tmp_name = f.name
             json.dump(value, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
             f.write("\n")
-        except BaseException:
-            Path(f.name).unlink()
-            raise
-    os.replace(f.name, path)
+        os.replace(tmp_name, path)
+    except BaseException:
+        if tmp_name is not None:
+            Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 def sha(path):
     h = hashlib.sha256()
-    with Path(path).open("rb") as f:
+    with _regular_file(path).open("rb") as f:
         for block in iter(lambda: f.read(1024 * 1024), b""):
             h.update(block)
     return h.hexdigest()

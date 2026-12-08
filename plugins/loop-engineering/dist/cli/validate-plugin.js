@@ -242,7 +242,7 @@ async function assertSchemaFixturesEnglish(root) {
         }
     }
 }
-export async function validatePlugin(root) {
+export async function validatePlugin(root, options = {}) {
     const canonicalRoot = await realpath(resolve(root));
     const packageJson = JSON.parse(await readFile(join(canonicalRoot, "package.json"), "utf8"));
     const pluginJson = JSON.parse(await readFile(join(canonicalRoot, ".codex-plugin", "plugin.json"), "utf8"));
@@ -408,9 +408,13 @@ export async function validatePlugin(root) {
     if (!runtime.entries.every((entry) => entry.path.startsWith("dist/"))) {
         throw new ValidationError("Runtime manifest must contain only dist/ entries.");
     }
-    const distMatchesSource = await checkDist(canonicalRoot);
-    if (distMatchesSource !== true) {
-        throw new ValidationError("distMatchesSource must be true.");
+    let distMatchesSource = "SKIPPED";
+    if (options.skipCheckDist !== true) {
+        const matched = await checkDist(canonicalRoot);
+        if (matched !== true) {
+            throw new ValidationError("distMatchesSource must be true.");
+        }
+        distMatchesSource = true;
     }
     return {
         pluginId: "loop-engineering",
@@ -421,13 +425,33 @@ export async function validatePlugin(root) {
         legacyRuntimeFiles: [],
         schemaCount: schemas.length,
         markdownLanguages: ["en-US", "zh-CN"],
-        distMatchesSource: true,
+        distMatchesSource,
     };
 }
 export async function main(argv) {
     try {
-        const root = argv[0] === undefined ? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..") : resolve(argv[0]);
-        const report = await validatePlugin(root);
+        if (argv.includes("--help") || argv.includes("-h")) {
+            process.stdout.write("Usage: validate-plugin [root] [--skip-check-dist]\n");
+            return 0;
+        }
+        let skipCheckDist = false;
+        let positionalRoot;
+        for (const arg of argv) {
+            if (arg === "--skip-check-dist") {
+                skipCheckDist = true;
+            }
+            else if (arg.startsWith("--")) {
+                throw new ValidationError("Unknown option.", { option: arg });
+            }
+            else if (positionalRoot === undefined) {
+                positionalRoot = arg;
+            }
+            else {
+                throw new ValidationError("Unexpected extra argument.", { argument: arg });
+            }
+        }
+        const root = positionalRoot === undefined ? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..") : resolve(positionalRoot);
+        const report = await validatePlugin(root, { skipCheckDist });
         process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
         return 0;
     }

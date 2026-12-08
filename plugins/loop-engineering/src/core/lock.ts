@@ -48,6 +48,7 @@ export interface LockGuardOwner {
   pid: number;
   hostId: string | null;
   pidNamespaceId: string | null;
+  processIdentity?: string | null;
   acquiredAt: string;
   expiresAt: string;
 }
@@ -90,7 +91,7 @@ export interface LockReconciliation {
 
 export interface LockGuardReconciliation {
   target: string;
-  outcome: "EXPIRED_GUARD_FENCED" | "MALFORMED_GUARD_QUARANTINED";
+  outcome: "EXPIRED_GUARD_FENCED";
   quarantinedPath: string;
   recordPath: string;
   reconciledAt: string;
@@ -124,6 +125,7 @@ export interface LockTarget extends AcquireLockOptions {
 
 const systemClock: LockClock = { now: () => new Date() };
 const PARENT_GUARD_ATTEMPTS = 1_000;
+const PARENT_GUARD_WAIT_MS = 1_500;
 const INTERNAL_GUARD_TTL_MS = 24 * 60 * 60 * 1_000;
 const GUARD_OWNER_PUBLICATION_ATTEMPTS = 10;
 const localGuardTails = new Map<string, Promise<void>>();
@@ -140,7 +142,11 @@ function ownerPath(target: string): string {
 }
 
 function guardDirectory(target: string): string {
-  return join(dirname(target), ".pi-fence.lock");
+  return `${target}.fence-guard.lock`;
+}
+
+function guardReconcileLockDirectory(target: string): string {
+  return `${guardDirectory(target)}.reconcile-lock`;
 }
 
 function guardOwnerPath(target: string): string {
@@ -341,11 +347,33 @@ function parseOwner(value: unknown): LockOwner | null {
 }
 
 function parseGuardOwner(value: unknown): LockGuardOwner | null {
-  if (!isPlainRecord(value)
-    || !validCommonOwner(value, ["ownerId", "nonce", "pid", "hostId", "pidNamespaceId", "acquiredAt", "expiresAt"])
+  if (!isPlainRecord(value)) return null;
+  const keys = "processIdentity" in value
+    ? ["ownerId", "nonce", "pid", "hostId", "pidNamespaceId", "processIdentity", "acquiredAt", "expiresAt"]
+    : ["ownerId", "nonce", "pid", "hostId", "pidNamespaceId", "acquiredAt", "expiresAt"];
+  if (!validCommonOwner(value, keys)
     || (value.hostId !== null && (typeof value.hostId !== "string" || value.hostId.length === 0))
-    || (value.pidNamespaceId !== null && (typeof value.pidNamespaceId !== "string" || value.pidNamespaceId.length === 0))) return null;
+    || (value.pidNamespaceId !== null && (typeof value.pidNamespaceId !== "string" || value.pidNamespaceId.length === 0))
+    || ("processIdentity" in value && value.processIdentity !== null && (typeof value.processIdentity !== "string" || value.processIdentity.length === 0))) return null;
   return value as unknown as LockGuardOwner;
+}
+
+async function linuxProcessIdentity(pid: number): Promise<string | null> {
+  if (process.platform !== "linux" || !Number.isSafeInteger(pid) || pid <= 0) return null;
+  try {
+    const [bootId, statText] = await Promise.all([
+      readFile("/proc/sys/kernel/random/boot_id", "utf8"),
+      readFile(`/proc/${pid}/stat`, "utf8"),
+    ]);
+    const closing = statText.lastIndexOf(")");
+    if (closing < 0) return null;
+    const fields = statText.slice(closing + 2).split(" ");
+    const startTime = fields[19];
+    if (!startTime || !/^\d+$/u.test(startTime)) return null;
+    return `${bootId.trim()}:${startTime}`;
+  } catch {
+    return null;
+  }
 }
 
 type OwnerRead<T> = { kind: "VALID"; owner: T } | { kind: "MALFORMED" };
@@ -409,7 +437,11 @@ export async function acquireLockGuard(options: AcquireLockGuardOptions): Promis
   if (!Number.isSafeInteger(options.ttlMs) || options.ttlMs <= 0) throw new TypeError("Guard TTL must be a positive integer.");
   const clock = options.clock ?? systemClock;
   const now = nowMilliseconds(clock);
-  const [hostId, pidNamespaceId] = await Promise.all([localHostIdentity(), localPidNamespaceIdentity()]);
+  const [hostId, pidNamespaceId, processIdentity] = await Promise.all([
+    localHostIdentity(),
+    localPidNamespaceIdentity(),
+    linuxProcessIdentity(process.pid),
+  ]);
   await mkdir(dirname(options.target), { recursive: true });
   try {
     await mkdir(guardDirectory(options.target));
@@ -427,6 +459,7 @@ export async function acquireLockGuard(options: AcquireLockGuardOptions): Promis
       throw new LoopError("LOCK_BUSY", "The short critical guard is held by an unexpired owner.", {
         target: options.target,
         owner_id: current.owner.ownerId,
+        expected_nonce: current.owner.nonce,
         expires_at: current.owner.expiresAt,
       });
     }
@@ -441,15 +474,22 @@ export async function acquireLockGuard(options: AcquireLockGuardOptions): Promis
     pid: process.pid,
     hostId,
     pidNamespaceId,
+    processIdentity,
     acquiredAt: new Date(now).toISOString(),
     expiresAt: new Date(now + options.ttlMs).toISOString(),
   };
-  await atomicWriteJson(guardOwnerPath(options.target), owner);
+  try {
+    await atomicWriteJson(guardOwnerPath(options.target), owner);
+  } catch (error) {
+    await rm(guardDirectory(options.target), { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
   return new DirectoryGuardLease(options.target, owner);
 }
 
 async function withOsParentGuard<T>(target: string, clock: LockClock, action: () => Promise<T>): Promise<T> {
   let guard: LockGuardLease | undefined;
+  const deadline = Date.now() + PARENT_GUARD_WAIT_MS;
   for (let attempt = 0; attempt < PARENT_GUARD_ATTEMPTS; attempt += 1) {
     try {
       guard = await acquireLockGuard({
@@ -461,6 +501,7 @@ async function withOsParentGuard<T>(target: string, clock: LockClock, action: ()
       break;
     } catch (error) {
       if (!(error instanceof LoopError) || error.code !== "LOCK_BUSY") throw error;
+      if (Date.now() >= deadline) break;
       await delay(1);
     }
   }
@@ -720,62 +761,89 @@ export async function reconcileLock(options: ReconcileLockOptions): Promise<Lock
 export async function reconcileLockGuard(options: ReconcileLockGuardOptions): Promise<LockGuardReconciliation> {
   const clock = options.clock ?? systemClock;
   const now = nowMilliseconds(clock);
-  let isDirectory: boolean;
+  const reconcileLock = guardReconcileLockDirectory(options.target);
   try {
-    isDirectory = (await lstat(guardDirectory(options.target))).isDirectory();
+    await mkdir(reconcileLock);
   } catch (error) {
-    if (errorCode(error) === "ENOENT") {
-      throw new LoopError("CAS_MISMATCH", "The critical guard no longer exists.", { target: options.target });
+    if (errorCode(error) === "EEXIST") {
+      throw new LoopError("LOCK_BUSY", "Another critical guard reconciliation is already in progress.", { target: options.target });
     }
     throw error;
   }
-  const current = isDirectory
-    ? await readJsonOwner(guardOwnerPath(options.target), parseGuardOwner)
-    : { kind: "MALFORMED" } as const;
-  let outcome: LockGuardReconciliation["outcome"];
-  if (current.kind === "VALID") {
-    if (Date.parse(current.owner.expiresAt) > now) {
-      throw new LoopError("LOCK_BUSY", "An unexpired critical guard cannot be reconciled.", { target: options.target });
+  try {
+    let isDirectory: boolean;
+    try {
+      isDirectory = (await lstat(guardDirectory(options.target))).isDirectory();
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") {
+        throw new LoopError("CAS_MISMATCH", "The critical guard no longer exists.", { target: options.target });
+      }
+      throw error;
     }
-    if (options.expectedNonce !== current.owner.nonce) {
-      throw new LoopError("CAS_MISMATCH", "The critical guard nonce changed before reconciliation.", { target: options.target });
-    }
-    const [localHostId, localPidNamespaceId] = await Promise.all([localHostIdentity(), localPidNamespaceIdentity()]);
-    const proof = assessGuardOwnerDeathProof({
-      platform: process.platform,
-      ownerHostId: current.owner.hostId,
-      localHostId,
-      ownerPidNamespaceId: current.owner.pidNamespaceId,
-      localPidNamespaceId,
-      liveness: () => processLiveness(current.owner.pid),
-    });
-    if (proof === "ALIVE") {
-      throw new LoopError("LOCK_BUSY", "The expired critical guard owner process can still resume.", {
+    const current = isDirectory
+      ? await readJsonOwner(guardOwnerPath(options.target), parseGuardOwner)
+      : { kind: "MALFORMED" } as const;
+    let outcome: LockGuardReconciliation["outcome"];
+    if (current.kind === "VALID") {
+      if (options.expectedNonce !== current.owner.nonce) {
+        throw new LoopError("CAS_MISMATCH", "The critical guard nonce changed before reconciliation.", { target: options.target });
+      }
+      const [localHostId, localPidNamespaceId] = await Promise.all([localHostIdentity(), localPidNamespaceIdentity()]);
+      let proof = assessGuardOwnerDeathProof({
+        platform: process.platform,
+        ownerHostId: current.owner.hostId,
+        localHostId,
+        ownerPidNamespaceId: current.owner.pidNamespaceId,
+        localPidNamespaceId,
+        liveness: () => processLiveness(current.owner.pid),
+      });
+      if (
+        proof === "ALIVE"
+        && process.platform === "linux"
+        && typeof current.owner.processIdentity === "string"
+        && current.owner.processIdentity.length > 0
+      ) {
+        const observedIdentity = await linuxProcessIdentity(current.owner.pid);
+        if (observedIdentity !== current.owner.processIdentity) {
+          proof = "DEAD";
+        }
+      }
+      if (proof === "ALIVE") {
+        throw new LoopError("LOCK_BUSY", "The critical guard owner process is still alive and can resume.", {
+          target: options.target,
+          owner_pid: current.owner.pid,
+        });
+      }
+      if (proof === "UNVERIFIABLE") {
+        if (Date.parse(current.owner.expiresAt) > now) {
+          throw new LoopError("LOCK_BUSY", "An unexpired critical guard with unverifiable owner liveness cannot be reconciled.", {
+            target: options.target,
+            owner_pid: current.owner.pid,
+          });
+        }
+        throw new LoopError("RECONCILE_REQUIRED", "The expired critical guard owner process identity or liveness is unverifiable.", {
+          target: options.target,
+          owner_pid: current.owner.pid,
+        });
+      }
+      outcome = "EXPIRED_GUARD_FENCED";
+    } else {
+      throw new LoopError("RECONCILE_REQUIRED", "A malformed critical guard has no reliable process-death proof.", {
         target: options.target,
-        owner_pid: current.owner.pid,
       });
     }
-    if (proof === "UNVERIFIABLE") {
-      throw new LoopError("RECONCILE_REQUIRED", "The expired critical guard owner process identity or liveness is unverifiable.", {
-        target: options.target,
-        owner_pid: current.owner.pid,
-      });
-    }
-    outcome = "EXPIRED_GUARD_FENCED";
-  } else {
-    throw new LoopError("RECONCILE_REQUIRED", "A malformed critical guard has no reliable process-death proof.", {
-      target: options.target,
-    });
+    const reconciledAt = new Date(now).toISOString();
+    const id = randomUUID();
+    const quarantinePath = `${guardDirectory(options.target)}.quarantine-${id}`;
+    const recordPath = `${guardDirectory(options.target)}.reconciliation-${id}.json`;
+    await writeInternalJson(recordPath, { outcome, reconciledAt, expectedNonce: options.expectedNonce, quarantinePath });
+    await options.fault?.("after-record");
+    await rename(guardDirectory(options.target), quarantinePath);
+    await options.fault?.("after-quarantine");
+    return { target: options.target, outcome, quarantinedPath: quarantinePath, recordPath, reconciledAt };
+  } finally {
+    await rm(reconcileLock, { recursive: true, force: true }).catch(() => {});
   }
-  const reconciledAt = new Date(now).toISOString();
-  const id = randomUUID();
-  const quarantinePath = `${guardDirectory(options.target)}.quarantine-${id}`;
-  const recordPath = `${guardDirectory(options.target)}.reconciliation-${id}.json`;
-  await writeInternalJson(recordPath, { outcome, reconciledAt, expectedNonce: options.expectedNonce, quarantinePath });
-  await options.fault?.("after-record");
-  await rename(guardDirectory(options.target), quarantinePath);
-  await options.fault?.("after-quarantine");
-  return { target: options.target, outcome, quarantinedPath: quarantinePath, recordPath, reconciledAt };
 }
 
 export async function reconcileFencingCounter(options: ReconcileFencingCounterOptions): Promise<FencingCounterReconciliation> {

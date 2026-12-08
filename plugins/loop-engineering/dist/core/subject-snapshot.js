@@ -1,15 +1,13 @@
-import { execFile } from "node:child_process";
 import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { LoopError, sha256Hex } from "../contracts/domain.js";
 import { atomicWriteJson, canonicalJsonBytes } from "./atomic-json.js";
 import { assertControlPath, checkAuthority, withAuthorityCommit } from "./authority-fence.js";
 import { openLedger, readCommittedLedger } from "./ledger.js";
 import { assertDedicatedPath, resolveLayout } from "./paths.js";
 import { validateSchema } from "./schema.js";
+import { captureProcess, gitEnvironment, trustedGitExecutable } from "./trusted-git.js";
 export const SOURCE_SNAPSHOT_EXCLUSIONS = [".ai-loop", ".git", "build", "dist", "node_modules", ".test-dist", "coverage", ".next", "target", "__pycache__"];
-const exec = promisify(execFile);
 export function assertSnapshotRelativePath(path) {
     if (!path || path.trim() !== path || isAbsolute(path) || path.includes("\\") || path.includes("\0") || path.split("/").some(part => part === ".." || part === "" || (part === "." && path !== ".")) || /^[A-Za-z]:/u.test(path))
         throw new LoopError("SCHEMA_INVALID", "Snapshot paths must be explicit contained relative paths.", { path });
@@ -57,17 +55,16 @@ async function inspectFiles(workspace, scope, exclusions) {
     return [...entries.values()].sort((a, b) => a.path.localeCompare(b.path, "en"));
 }
 async function sourceHead(workspace) {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    try {
-        const result = await exec("git", ["-C", workspace, "rev-parse", "--verify", "HEAD"], { env: { ...env, GIT_OPTIONAL_LOCKS: "0" } });
-        return result.stdout.trim();
-    }
-    catch (error) {
-        const stderr = error.stderr ?? "";
-        if (/not a git repository|Needed a single revision|unknown revision/iu.test(stderr))
-            return null;
-        throw error;
-    }
+    const executable = await trustedGitExecutable(workspace);
+    const result = await captureProcess(executable, ["--no-optional-locks", "-C", workspace, "rev-parse", "--verify", "HEAD"], { env: gitEnvironment(executable), timeoutMs: 10_000, maxStdoutBytes: 1024 * 1024, maxStderrBytes: 1024 * 1024 });
+    if (result.timedOut)
+        throw new Error("git rev-parse HEAD timed out.");
+    if (result.code === 0)
+        return result.stdout.toString("utf8").trim();
+    const stderr = result.stderr.toString("utf8");
+    if (/not a git repository|Needed a single revision|unknown revision/iu.test(stderr))
+        return null;
+    throw new Error(stderr.trim() || `git rev-parse exited ${result.code}`);
 }
 async function buildSnapshot(input, binding) {
     if ((input.texts === undefined) === (input.paths === undefined))

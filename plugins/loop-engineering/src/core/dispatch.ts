@@ -3,23 +3,27 @@ import { assertPlanRevisionAllowsDispatch, withPlanRevisionControl } from "./pla
 import { assertJointReviewPassed, reviewSubjectDigest } from "./review-rounds.js";
 import type { ReviewSubject } from "../contracts/review.js";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AgentBundle, AgentRequest, AgentResult, WaveInput } from "../contracts/dispatch.js";
 import { LoopError, sha256Hex, type Digest, type LoopId } from "../contracts/domain.js";
 import type { H1Harness } from "../contracts/harness.js";
-import { atomicWriteJson, canonicalJsonBytes } from "./atomic-json.js";
-import { openRepositoryCoordinator, type RepositoryLease } from "./coordinator.js";
-import { evaluateGate, type HarnessFacts } from "./harness.js";
+import { atomicWriteFile, atomicWriteJson, canonicalJsonBytes } from "./atomic-json.js";
+import { openRepositoryCoordinator, pathsOverlap, type RepositoryLease } from "./coordinator.js";
+import { evaluateGate, matchesAnyGlob, type HarnessFacts } from "./harness.js";
 import { readCommittedLedger, openLedger } from "./ledger.js";
 import {
+  CONTROL_EXCLUSIONS,
   canonicalizeExternalRoot,
   captureExternalRootDigests,
   digestWorktreePaths,
+  normalizeRelativePath,
   observeExternalRootWrites,
   observeWorktreeWrites,
 } from "./manifests.js";
-import { resolveLayout, type LoopLayout } from "./paths.js";
+import { assertContained, resolveLayout, type LoopLayout } from "./paths.js";
+import { comparablePath } from "./trusted-git.js";
 import { validateSchema } from "./schema.js";
 import { reserveChildSlot, prepareChildSpawn, startChildSlot, releaseChildSlot, cancelReservedChildSlot, childProcessState, readChildSlots, type ChildSlot } from "./child-slots.js";
 
@@ -178,8 +182,11 @@ function sealedStoragePath(outputRoot: string, path: string): string {
 }
 
 function setsIntersect(left: readonly string[], right: readonly string[]): boolean {
-  const rightSet = new Set(right.map(normalizePath));
-  return left.some((path) => rightSet.has(normalizePath(path)));
+  const normalizedRight = right.map(normalizePath);
+  return left.some((path) => {
+    const normalizedLeft = normalizePath(path);
+    return normalizedRight.some((candidate) => pathsOverlap(normalizedLeft, candidate));
+  });
 }
 
 export function canShareWave(left: WaveSets, right: WaveSets): boolean {
@@ -225,7 +232,7 @@ async function readDispatchState(layout: LoopLayout): Promise<DispatchState> {
 
 async function writeDispatchState(layout: LoopLayout, state: DispatchState): Promise<void> {
   await mkdir(layout.harnessRoot, { recursive: true });
-  await atomicWriteJson(dispatchStatePath(layout), state);
+  await atomicWriteFile(dispatchStatePath(layout), canonicalJsonBytes(state));
 }
 
 async function loadH1(layout: LoopLayout, digest: Digest): Promise<H1Harness> {
@@ -300,18 +307,164 @@ async function independentlyObserveAgentWrites(options: {
   return [...new Set(writes)].sort();
 }
 
+function isContainedUnderRoot(canonicalRoot: string, canonicalTarget: string): boolean {
+  const rel = relative(comparablePath(canonicalRoot), comparablePath(canonicalTarget));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+async function resolveMatchingExternalRoot(
+  candidate: string,
+  externalRoots: readonly string[],
+): Promise<{ canonicalRoot: string; canonicalTarget: string; relativePath: string } | null> {
+  for (const root of externalRoots) {
+    const canonicalRoot = await canonicalizeExternalRoot(root);
+    try {
+      const canonicalTarget = await assertContained(canonicalRoot, candidate);
+      if (isContainedUnderRoot(canonicalRoot, canonicalTarget)) {
+        const rel = relative(canonicalRoot, canonicalTarget).replace(/\\/gu, "/");
+        return { canonicalRoot, canonicalTarget, relativePath: rel };
+      }
+    } catch {
+      // Try next authorized external root.
+    }
+  }
+  return null;
+}
+
+async function validateDeclaredWriteSet(
+  h1: H1Harness,
+  writeSet: readonly string[],
+  externalRoots: readonly string[],
+  hostEnforcedExternalWrite: boolean,
+): Promise<void> {
+  const externalCapability = h1.capabilities.find((grant) => grant.capability === "external-write");
+  const externalAllowed = externalRoots.length > 0
+    && hostEnforcedExternalWrite
+    && externalCapability?.enforcement === "HOST_ENFORCED";
+  for (const raw of writeSet) {
+    if (isHostAbsolutePath(raw)) {
+      if (!externalAllowed) {
+        throw rejected("Absolute write set paths require HOST_ENFORCED external-write capability and an authorized external root.", { path: raw });
+      }
+      const match = await resolveMatchingExternalRoot(raw, externalRoots);
+      if (match === null || match.relativePath === "") {
+        throw rejected("Absolute write set path is outside authorized external write roots.", { path: raw });
+      }
+      continue;
+    }
+    let normalized: string;
+    try {
+      normalized = normalizeRelativePath(raw);
+    } catch {
+      throw rejected("Write set paths must be normalized repository-relative paths.", { path: raw });
+    }
+    const overlapsControl = CONTROL_EXCLUSIONS.some(
+      (excluded) => normalized === excluded || normalized.startsWith(`${excluded}/`),
+    );
+    if (overlapsControl) {
+      throw rejected("Write set cannot target control or VCS paths.", { path: raw });
+    }
+    if (!matchesAnyGlob(normalized, h1.writable_paths)) {
+      throw rejected("Write set path is outside H1 writable_paths.", { path: raw });
+    }
+  }
+}
+
+async function assertNoSymlinkPath(
+  baseDir: string,
+  relativePath: string,
+  options: { requireLeafRegular: boolean; rejectExistingLeafSymlink: boolean },
+): Promise<string> {
+  const normalized = normalizeRelativePath(relativePath);
+  const segments = normalized.split("/");
+  let current = resolve(baseDir);
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]!;
+    current = join(current, segment);
+    const isLeaf = index === segments.length - 1;
+    let info;
+    try {
+      info = await lstat(current);
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") {
+        if (isLeaf && options.requireLeafRegular) {
+          throw rejected("Expected regular file in write set was not found.", { path: relativePath });
+        }
+        return join(resolve(baseDir), ...segments);
+      }
+      throw error;
+    }
+    if (info.isSymbolicLink()) {
+      if (!isLeaf || options.rejectExistingLeafSymlink) {
+        throw rejected("Symbolic links are forbidden in sealed dispatch write sets.", { path: relativePath });
+      }
+      return current;
+    }
+    if (!isLeaf && !info.isDirectory()) {
+      throw rejected("Write set parent path is not a directory.", { path: relativePath });
+    }
+    if (isLeaf && options.requireLeafRegular && !info.isFile()) {
+      throw rejected("Write set entry must be a regular file.", { path: relativePath });
+    }
+  }
+  return current;
+}
+
+async function readRegularFileNoFollow(filePath: string): Promise<Buffer> {
+  const noFollowFlag = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
+  if (noFollowFlag !== 0) {
+    const handle = await open(filePath, constants.O_RDONLY | noFollowFlag);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) {
+        throw rejected("Write set source must be a regular file.", { path: filePath });
+      }
+      return await handle.readFile();
+    } finally {
+      await handle.close();
+    }
+  }
+  const info = await lstat(filePath);
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw rejected("Write set source must be a regular file without symlinks.", { path: filePath });
+  }
+  return readFile(filePath);
+}
+
 async function digestWritePaths(
   worktree: string,
   writes: readonly string[],
+  externalRoots: readonly string[],
 ): Promise<Readonly<Record<string, string>>> {
   const digests: Record<string, string> = {};
-  const relative = writes.filter((path) => !isHostAbsolutePath(path)).map(normalizePath);
-  Object.assign(digests, await digestWorktreePaths(worktree, relative));
+  const relativeWrites = writes.filter((path) => !isHostAbsolutePath(path)).map(normalizePath);
+  for (const path of relativeWrites) {
+    const target = materializePath(worktree, path);
+    try {
+      const info = await lstat(target);
+      if (info.isSymbolicLink()) {
+        throw rejected("Symbolic links are forbidden in sealed dispatch write sets.", { path });
+      }
+    } catch (error) {
+      if (error instanceof LoopError) throw error;
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+  }
+  Object.assign(digests, await digestWorktreePaths(worktree, relativeWrites));
   for (const path of writes.filter((entry) => isHostAbsolutePath(entry))) {
     const absolute = normalizeObservedPath(path);
+    const match = await resolveMatchingExternalRoot(absolute, externalRoots);
+    if (match === null || match.relativePath === "") {
+      throw rejected("External write path is outside authorized external write roots.", { path });
+    }
     try {
-      digests[absolute] = sha256Hex(await readFile(absolute));
+      const safePath = await assertNoSymlinkPath(match.canonicalRoot, match.relativePath, {
+        requireLeafRegular: false,
+        rejectExistingLeafSymlink: true,
+      });
+      digests[absolute] = sha256Hex(await readRegularFileNoFollow(safePath));
     } catch (error) {
+      if (error instanceof LoopError) throw error;
       if (errorCode(error) === "ENOENT") digests[absolute] = sha256Hex("deleted");
       else throw error;
     }
@@ -327,14 +480,14 @@ async function sealOutputTree(
   writes: readonly string[],
   requestId: string,
   baseSha: string,
+  externalRoots: readonly string[],
 ): Promise<{ patch: SealedPatch; patchDigest: Digest }> {
   const outputRoot = outputDirectory(layout, workItemId, attempt);
   await rm(outputRoot, { recursive: true, force: true });
   await mkdir(outputRoot, { recursive: true });
   const normalizedWrites = writes.map(normalizeObservedPath);
-  const digests = await digestWritePaths(worktree, normalizedWrites);
+  const digests = await digestWritePaths(worktree, normalizedWrites, externalRoots);
   for (const path of normalizedWrites) {
-    const source = materializePath(worktree, path);
     const target = sealedStoragePath(outputRoot, path);
     const digest = digests[path];
     if (digest === sha256Hex("deleted")) {
@@ -342,8 +495,25 @@ async function sealOutputTree(
       await writeFile(`${target}.deleted`, "deleted\n", "utf8");
       continue;
     }
+    let source: string;
+    if (isHostAbsolutePath(path)) {
+      const match = await resolveMatchingExternalRoot(path, externalRoots);
+      if (match === null || match.relativePath === "") {
+        throw rejected("External write path is outside authorized external write roots.", { path });
+      }
+      source = await assertNoSymlinkPath(match.canonicalRoot, match.relativePath, {
+        requireLeafRegular: true,
+        rejectExistingLeafSymlink: true,
+      });
+    } else {
+      source = await assertNoSymlinkPath(worktree, path, {
+        requireLeafRegular: true,
+        rejectExistingLeafSymlink: true,
+      });
+    }
+    const bytes = await readRegularFileNoFollow(source);
     await mkdir(dirname(target), { recursive: true });
-    await copyFile(source, target);
+    await atomicWriteFile(target, bytes);
   }
   const patch: SealedPatch = {
     schema_version: 1,
@@ -353,7 +523,7 @@ async function sealOutputTree(
     writes: [...normalizedWrites],
     digests,
   };
-  await atomicWriteJson(patchPath(layout, workItemId, attempt), patch);
+  await atomicWriteFile(patchPath(layout, workItemId, attempt), canonicalJsonBytes(patch));
   return { patch, patchDigest: sha256Hex(canonicalJsonBytes(patch)) };
 }
 
@@ -387,6 +557,7 @@ async function applySealedPatch(
   workItemId: string,
   attempt: number,
   targetWorkspace: string,
+  externalRoots: readonly string[],
 ): Promise<"applied" | "already-applied"> {
   const patch = JSON.parse(await readFile(patchPath(layout, workItemId, attempt), "utf8")) as SealedPatch;
   const patchDigest = sha256Hex(canonicalJsonBytes(patch));
@@ -407,14 +578,31 @@ async function applySealedPatch(
     if (errorCode(error) !== "ENOENT") throw error;
   }
   for (const path of patch.writes) {
-    const destination = isHostAbsolutePath(path) ? resolve(path) : join(targetRoot, path);
     const stored = sealedStoragePath(outputRoot, path);
-    if (patch.digests[path] === sha256Hex("deleted")) {
+    const isDelete = patch.digests[path] === sha256Hex("deleted");
+    let destination: string;
+    if (isHostAbsolutePath(path)) {
+      const match = await resolveMatchingExternalRoot(path, externalRoots);
+      if (match === null || match.relativePath === "") {
+        throw rejected("External patch path is outside authorized external write roots.", { path });
+      }
+      destination = await assertNoSymlinkPath(match.canonicalRoot, match.relativePath, {
+        requireLeafRegular: false,
+        rejectExistingLeafSymlink: !isDelete,
+      });
+    } else {
+      destination = await assertNoSymlinkPath(targetRoot, path, {
+        requireLeafRegular: false,
+        rejectExistingLeafSymlink: !isDelete,
+      });
+    }
+    if (isDelete) {
       await rm(destination, { force: true });
       continue;
     }
+    const bytes = await readRegularFileNoFollow(stored);
     await mkdir(dirname(destination), { recursive: true });
-    await copyFile(stored, destination);
+    await atomicWriteFile(destination, bytes);
   }
   const applied: AppliedMarker = {
     applied_at: new Date().toISOString(),
@@ -423,7 +611,7 @@ async function applySealedPatch(
     digests: patch.digests,
     patch_digest: patchDigest,
   };
-  await atomicWriteJson(marker, applied);
+  await atomicWriteFile(marker, canonicalJsonBytes(applied));
   return "applied";
 }
 
@@ -471,19 +659,21 @@ async function assessWaveInputFreshness(options: {
   // Declared read dependencies must still match WaveInput unless covered by a known
   // pending/integrated write (another sealed result owns that drift).
   const knownWrites = allowed;
+  const observedNormalized = observed.map(normalizePath);
   const readDeps = options.pending.readSet
     .map(normalizeObservedPath)
     .filter((path) => !isHostAbsolutePath(path) && !knownWrites.has(path));
-  const driftedReads = readDeps.filter((path) => observed.map(normalizePath).includes(path));
+  const driftedReads = readDeps.filter((dep) => observedNormalized.some((changed) => pathsOverlap(dep, changed)));
   if (driftedReads.length > 0) {
     return {
       fresh: false,
       reason: "Declared read/write dependencies drifted from the sealed WaveInput.",
     };
   }
-  if (readDeps.length > 0) {
-    const current = await digestWorktreePaths(options.workspace, readDeps);
-    for (const path of readDeps) {
+  const exactReadDeps = readDeps.filter((dep) => !/[*?]/u.test(dep));
+  if (exactReadDeps.length > 0) {
+    const current = await digestWorktreePaths(options.workspace, exactReadDeps);
+    for (const path of exactReadDeps) {
       if (current[path] === undefined || current[path] === sha256Hex("deleted")) {
         return {
           fresh: false,
@@ -640,6 +830,7 @@ async function reserveDispatchUnderControl(request: DispatchReservation): Promis
       throw rejected("External writes require HOST_ENFORCED containment and an external-root lease.");
     }
   }
+  await validateDeclaredWriteSet(h1, request.writeSet, externalRoots, request.hostEnforcedExternalWrite === true);
 
   const coordinator = await openRepositoryCoordinator(request.workspace);
   await coordinator.reconcile();
@@ -722,12 +913,12 @@ async function reserveDispatchUnderControl(request: DispatchReservation): Promis
       canonicalExternalRoots.push(canonical);
       Object.assign(externalBaselineDigests, await captureExternalRootDigests(canonical));
     }
-    await atomicWriteJson(join(attemptRoot, "baseline.json"), {
+    await atomicWriteFile(join(attemptRoot, "baseline.json"), canonicalJsonBytes({
       base_sha: wave.base_sha,
       digests: baselineDigests,
       external_write_roots: canonicalExternalRoots,
       external_digests: externalBaselineDigests,
-    });
+    }));
 
     const nextState: DispatchState = {
       ...state,
@@ -819,11 +1010,13 @@ async function acceptAgentResultUnderControl(input: AcceptAgentResultRequest): P
   const childSlot = (await readChildSlots(input.workspace)).find(slot => slot.slot_id === reservation.childSlot.slot_id);
   if (!childSlot || childSlot.status !== "RUNNING" || await childProcessState(childSlot) !== "DEAD") throw rejected("A result is accepted only after independent proof that the registered worker process group stopped.");
 
+  const h1 = await loadH1(layout, reservation.h1Digest);
+  const externalWriteRoots = reservation.externalWriteRoots ?? [];
+  await validateDeclaredWriteSet(h1, reservation.writeSet, externalWriteRoots, externalWriteRoots.length > 0);
   const allowedWrites = new Set(reservation.writeSet.map(normalizeObservedPath));
   const baseSha = reservation.baseSha
     ?? (await loadWaveInput(layout, reservation.waveInputDigest)).base_sha;
   const baselineDigests = reservation.baselineDigests ?? {};
-  const externalWriteRoots = reservation.externalWriteRoots ?? [];
   const externalBaselineDigests = reservation.externalBaselineDigests ?? {};
   const independentWrites = await independentlyObserveAgentWrites({
     worktree: reservation.worktree,
@@ -877,6 +1070,7 @@ async function acceptAgentResultUnderControl(input: AcceptAgentResultRequest): P
       independent,
       result.request_id,
       baseSha,
+      externalWriteRoots,
     )
     : {
       patchDigest: sha256Hex(canonicalJsonBytes({
@@ -1055,7 +1249,7 @@ async function admitIntegrationUnderControl(request: IntegrationRequest): Promis
       JSON.parse(await readFile(join(attemptDirectory(layout, pending.workItemId, attempt), "bundle.json"), "utf8")),
     );
     // Apply then Commit; apply is idempotent when applied.json already matches.
-    await applySealedPatch(layout, pending.workItemId, attempt, request.workspace);
+    await applySealedPatch(layout, pending.workItemId, attempt, request.workspace, reservation?.externalWriteRoots ?? []);
     await request.fault?.("after-integration-apply");
     await ledger.transact("INTEGRATION", await ledger.cursor(), async () => bundle);
     await rm(join(pendingRoot(layout), `${pendingId}.pending.json`), { force: true });

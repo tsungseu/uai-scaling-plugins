@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { LoopError, sha256Hex } from "../contracts/domain.js";
 import { atomicWriteJson } from "./atomic-json.js";
 import { acquireLock } from "./lock.js";
+import { captureProcess, trustedGitExecutable } from "./trusted-git.js";
 async function hostIdentity() {
     if (process.platform !== "linux")
         return null;
@@ -73,11 +74,20 @@ async function slotPath(workspace) {
     const canonical = await realpath(workspace);
     let project = canonical;
     try {
-        const environment = { ...process.env, LC_ALL: "C" };
-        for (const key of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"])
+        const environment = { ...process.env, LANG: "C", LC_ALL: "C" };
+        for (const key of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "LANGUAGE"])
             delete environment[key];
-        const result = await promisify(execFile)("git", ["-C", canonical, "rev-parse", "--path-format=absolute", "--git-common-dir"], { env: environment, encoding: "utf8", timeout: 5000 });
-        project = await realpath(result.stdout.trim());
+        const executable = await trustedGitExecutable(canonical);
+        const result = await captureProcess(executable, ["--no-optional-locks", "-C", canonical, "rev-parse", "--path-format=absolute", "--git-common-dir"], { env: environment, timeoutMs: 5000, maxStdoutBytes: 1024 * 1024, maxStderrBytes: 1024 * 1024 });
+        if (result.timedOut)
+            throw new Error("git rev-parse timed out.");
+        const stderr = result.stderr.toString("utf8");
+        if (result.code === 0) {
+            project = await realpath(result.stdout.toString("utf8").trim());
+        }
+        else if (result.code !== 128 || !stderr.includes("not a git repository")) {
+            throw new Error(stderr.trim() || `git rev-parse exited ${result.code}`);
+        }
     }
     catch (error) {
         const failure = error;
