@@ -17,7 +17,7 @@ NAME = 'loop-engineering'
 # Durable ownership and shared state identifiers survive public plugin renames.
 OWNER_ID = 'physical-ai-loop-engineering'
 STATE = Path.home() / '.local/state' / OWNER_ID
-AGENTS = Path.home() / '.codex/agents'
+AGENTS = Path(os.environ.get('CODEX_HOME', Path.home() / '.codex')) / 'agents'
 REGISTRY = STATE / 'installed-agents.json'
 
 def sha(data):
@@ -41,7 +41,7 @@ def main():
     args = parser.parse_args()
     if AGENTS.is_symlink() or REGISTRY.is_symlink():
         raise RuntimeError('Native agent installation paths must not be symlinks.')
-    old = json.loads(REGISTRY.read_text()) if REGISTRY.exists() else {'plugin': OWNER_ID, 'files': {}}
+    old = json.loads(REGISTRY.read_text(encoding='utf-8')) if REGISTRY.exists() else {'plugin': OWNER_ID, 'files': {}}
     if old.get('plugin') != OWNER_ID: raise RuntimeError('Native agent ownership registry belongs to another plugin.')
     profiles = {}
     for path in sorted((ROOT / 'codex-agents').glob('*.toml')):
@@ -54,7 +54,7 @@ def main():
     names = {Path(name).stem for name in profiles}
     for path in AGENTS.glob('*.toml'):
         if path.is_symlink(): raise RuntimeError(f'Agent path is a symlink: {path.name}')
-        value = tomllib.loads(path.read_text())
+        value = tomllib.loads(path.read_text(encoding='utf-8'))
         if value.get('name') in names and path.name not in profiles:
             raise RuntimeError(f'Agent name collision: {path.name}')
     changes = {}

@@ -140,10 +140,15 @@ export async function assertContained(root: string, candidate: string): Promise<
 
 /** Dedicated artifact stores may not alias Loop/evidence paths, even inside the workspace. */
 export async function assertDedicatedPath(workspace: string, candidate: string): Promise<void> {
-  await assertContained(workspace, candidate);
-  const rel = relative(resolve(workspace), resolve(candidate));
-  if (rel.startsWith("..") || isAbsolute(rel)) throw new LoopError("SCHEMA_INVALID", "Artifact path is outside the workspace.");
-  let current = resolve(workspace);
+  const canonicalWorkspace = await realpath(resolve(workspace));
+  const canonicalCandidate = await assertContained(workspace, candidate);
+  const rel = relative(comparablePath(canonicalWorkspace), comparablePath(canonicalCandidate));
+  const sep = process.platform === "win32" ? "\\" : "/";
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new LoopError("SCHEMA_INVALID", "Artifact path is outside the workspace.");
+  }
+  if (rel === "") return;
+  let current = canonicalWorkspace;
   for (const component of rel.split(/[\\/]/u)) {
     current = join(current, component);
     try {

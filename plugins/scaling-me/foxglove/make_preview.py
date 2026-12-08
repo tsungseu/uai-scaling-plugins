@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 from zipfile import ZIP_STORED, ZipFile
 
@@ -118,6 +119,7 @@ def build(result, destination):
     require(hashlib.sha256(layout_bytes).hexdigest() == receipt["layout_sha256"], "source layout changed")
     require(json.loads(layout_bytes) == layout(manifest["frames"], manifest["front"], True, True),
             "layout does not match the seven-camera LiDAR profile")
+    destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         root = Path(tmp)
         sample = root / "preview.mcap"
@@ -131,7 +133,11 @@ def build(result, destination):
         with ZipFile(archive) as z:
             require(z.testzip() is None, "ZIP integrity check failed")
         require(source_snapshot() == initial, "source changed during sample creation")
-        os.link(archive, destination)
+        try:
+            os.link(archive, destination)
+        except OSError:
+            with archive.open("rb") as src, destination.open("xb") as dst:
+                shutil.copyfileobj(src, dst, 4 * 1024 * 1024)
 
 
 def main():

@@ -51,7 +51,10 @@ def produce(root, dest, cfg, options):
         stream = stack.enter_context((dest / "preview.mcap").open("xb"))
         writer = stack.enter_context(Writer(stream, compression=CompressionType.LZ4, enable_crcs=True))
         counts, index = Counter(), {cam: [] for cam in src.tables}
-        roi_table = options.get("ego_lamps", {})
+        roi_table = options.get("ego_lamps")
+        if roi_table is None:
+            roi_table = {}
+        require(isinstance(roi_table, dict), "ego_lamps must be an object")
         allowed = {str(n) for n in src.anchors}
         require(not set(roi_table) - allowed, "ROI timestamp outside front checkpoints")
         if roi_table:
@@ -177,7 +180,19 @@ def main():
         description="Offline pre-annotation. Commands: prepare-models, prepare-lidar, verify, or DATASET.",
     )
     try:
+        if argv in ([], ["-h"], ["--help"]):
+            print(
+                "usage: scaling-me [prepare-models | prepare-lidar | verify | DATASET] [options]\n\n"
+                "Offline pre-annotation for autonomous driving and robotics recordings.\n\n"
+                "commands:\n"
+                "  prepare-models --models-dir DIR [--manifest FILE] [--runner-dir DIR]\n"
+                "  prepare-lidar  --bundle ZIP\n"
+                "  verify         RUN_DIR\n"
+                "  DATASET        [--config FILE] [--output DIR]"
+            )
+            return
         if argv[:1] == ["prepare-models"]:
+            parser.prog = "scaling-me prepare-models"
             parser.add_argument("--manifest", type=Path)
             parser.add_argument("--models-dir", type=Path)
             parser.add_argument("--runner-dir", type=Path)
@@ -191,6 +206,7 @@ def main():
         elif argv[:1] == ["prepare-lidar"]:
             from .centerpoint import bind_bundle, Tiny
 
+            parser.prog = "scaling-me prepare-lidar"
             parser.add_argument("--bundle", type=Path, required=True)
             cfg = bind_bundle(parser.parse_args(argv[1:]).bundle)
             model = Tiny(cfg)
@@ -200,6 +216,7 @@ def main():
         elif argv[:1] == ["verify"]:
             from .verify import verify
 
+            parser.prog = "scaling-me verify"
             parser.add_argument("run_dir", type=Path)
             result = verify(parser.parse_args(argv[1:]).run_dir)
             print(json.dumps(result, ensure_ascii=False))
@@ -208,7 +225,7 @@ def main():
             parser.add_argument("--config", type=Path)
             parser.add_argument("--output", type=Path)
             run(parser.parse_args(argv))
-    except (OSError, ValueError, KeyError, RuntimeError, ImportError, BadZipFile) as exc:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, RuntimeError, ImportError, BadZipFile) as exc:
         parser.exit(1, f"scaling-me: {exc}\n")
 
 

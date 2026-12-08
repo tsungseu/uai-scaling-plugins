@@ -43,7 +43,7 @@ def load_boxes(root, m):
             expected.add(path)
             raw = path.read_bytes()
             label_hash.update(
-                str(path.relative_to(root)).encode() + b"\0" + hashlib.sha256(raw).digest()
+                path.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(raw).digest()
             )
             return json.loads(raw)
 

@@ -6,6 +6,18 @@ import { promisify } from "node:util";
 // A host devpts mount is not usable from the new user namespace. A private /dev
 // supplies a matching devpts instance without exposing host terminals/devices.
 const namespaceProfile = ["--unshare-user", "--unshare-pid", "--die-with-parent", "--cap-drop", "ALL", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
+let bwrapSupportsBindFdPromise;
+async function bwrapSupportsBindFd(launcher) {
+    if (bwrapSupportsBindFdPromise === undefined) {
+        bwrapSupportsBindFdPromise = promisify(execFile)(launcher, ["--help"], {
+            timeout: 5000,
+            env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
+        })
+            .then(({ stdout, stderr }) => `${stdout}\n${stderr}`.includes("--ro-bind-fd"))
+            .catch(() => false);
+    }
+    return bwrapSupportsBindFdPromise;
+}
 export async function assertManagedProcessAvailable() {
     if (process.platform !== "linux")
         throw new Error("Managed children require a verifiable Linux PID namespace; no process-group fallback is permitted.");
@@ -67,6 +79,61 @@ async function pinReadOnlyPaths(cwd, targets) {
         throw error;
     }
 }
+/** Filter internal override variables before spawning managed children while preserving caller environment. */
+function filterManagedEnvironment(env) {
+    const filtered = {};
+    for (const [key, value] of Object.entries(env)) {
+        if (value === undefined)
+            continue;
+        if (key.toUpperCase().startsWith("PAI_LOOP_"))
+            continue;
+        filtered[key] = value;
+    }
+    return filtered;
+}
+/** Pin canonical host control roots outside cwd read-only without invoking cwd-descendant checks. */
+async function pinExternalReadOnlyRoots(roots) {
+    if (!roots.length)
+        return [];
+    if (roots.length > 8)
+        throw new Error("External protected roots exceed bound.");
+    const pinned = [];
+    const seen = new Set();
+    try {
+        for (const raw of roots) {
+            if (!isAbsolute(raw) || resolve(raw) !== raw)
+                throw new Error("External protected roots must be normalized absolute paths.");
+            let metadata;
+            try {
+                metadata = await lstat(raw);
+            }
+            catch (error) {
+                if (error.code === "ENOENT")
+                    continue;
+                throw error;
+            }
+            if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
+                throw new Error("External protected root must be a real directory.");
+            }
+            const canonical = await realpath(raw);
+            if (canonical !== raw || seen.has(canonical))
+                continue;
+            seen.add(canonical);
+            const handle = await open(canonical, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+            const opened = await handle.stat();
+            if (opened.dev !== metadata.dev || opened.ino !== metadata.ino || await realpath(`/proc/self/fd/${handle.fd}`) !== canonical) {
+                await handle.close();
+                throw new Error("External protected directory changed while being pinned.");
+            }
+            pinned.push({ path: canonical, handle, readOnly: true });
+        }
+        return pinned.sort((left, right) => left.path.split(sep).length - right.path.split(sep).length || left.path.localeCompare(right.path));
+    }
+    catch (error) {
+        await Promise.all(pinned.map((entry) => entry.handle.close()));
+        throw error;
+    }
+}
 /** PID containment with private process/device mounts: preserve caller files,
  * network and configuration. The
  * executable (e.g. codex --sandbox read-only) retains its own permission policy. */
@@ -74,14 +141,32 @@ export async function spawnManagedProcess(command, args, options) {
     if (process.platform !== "linux")
         throw new Error("Managed children require a verifiable Linux PID namespace; no process-group fallback is permitted.");
     const launcher = await realpath("/usr/bin/bwrap").catch(() => { throw new Error("Managed children require /usr/bin/bwrap; no process-group fallback is permitted."); });
-    const pinned = await pinReadOnlyPaths(options.cwd, options.readOnlyPaths ?? []);
+    const pinnedWorkspace = await pinReadOnlyPaths(options.cwd, options.readOnlyPaths ?? []);
+    let pinnedExternal = [];
+    try {
+        pinnedExternal = await pinExternalReadOnlyRoots(options.externalReadOnlyRoots ?? []);
+    }
+    catch (error) {
+        await Promise.all(pinnedWorkspace.map((entry) => entry.handle.close()));
+        throw error;
+    }
+    const workspacePaths = new Set(pinnedWorkspace.map((entry) => entry.path));
+    const pinned = [...pinnedWorkspace, ...pinnedExternal.filter((entry) => !workspacePaths.has(entry.path))];
+    const unusedExternal = pinnedExternal.filter((entry) => workspacePaths.has(entry.path));
+    if (unusedExternal.length > 0)
+        await Promise.all(unusedExternal.map((entry) => entry.handle.close()));
+    let useBindFd = false;
     let child;
     let closePinned = Promise.resolve();
     try {
+        useBindFd = pinned.length > 0 && await bwrapSupportsBindFd(launcher);
         // Every ancestor is a mountpoint, so renaming it from inside the namespace
         // fails with EBUSY. Only selected subtrees are read-only; siblings stay writable.
-        const mounts = pinned.flatMap((entry, index) => [entry.readOnly ? "--ro-bind-fd" : "--bind-fd", String(index + 4), entry.path]);
-        child = spawn(launcher, [...namespaceProfile, ...mounts, "--info-fd", "3", "--", command, ...args], { cwd: options.cwd, env: process.env, shell: false, detached: true, stdio: ["pipe", "pipe", "pipe", "pipe", ...pinned.map(entry => entry.handle.fd)] });
+        const mounts = useBindFd
+            ? pinned.flatMap((entry, index) => [entry.readOnly ? "--ro-bind-fd" : "--bind-fd", String(index + 4), entry.path])
+            : pinned.flatMap((entry) => [entry.readOnly ? "--ro-bind" : "--bind", entry.path, entry.path]);
+        const extraFds = useBindFd ? pinned.map((entry) => entry.handle.fd) : [];
+        child = spawn(launcher, [...namespaceProfile, ...mounts, "--info-fd", "3", "--", command, ...args], { cwd: options.cwd, env: filterManagedEnvironment(process.env), shell: false, detached: true, stdio: ["pipe", "pipe", "pipe", "pipe", ...extraFds] });
     }
     finally {
         closePinned = Promise.all(pinned.map(entry => entry.handle.close()));
@@ -90,11 +175,24 @@ export async function spawnManagedProcess(command, args, options) {
         let bytes = "";
         let settled = false;
         const timer = setTimeout(() => finish(new Error("PID namespace initialization did not produce verifiable identity.")), 5000);
-        const finish = (error, pid) => { if (settled)
-            return; settled = true; clearTimeout(timer); if (error)
-            rejectProof(error);
-        else
-            resolveProof({ namespaceInitPid: pid }); };
+        const finish = (error, pid) => {
+            if (settled)
+                return;
+            settled = true;
+            clearTimeout(timer);
+            if (error) {
+                if (child.pid !== undefined) {
+                    try {
+                        process.kill(-child.pid, "SIGKILL");
+                    }
+                    catch { /* Already dead or not spawned. */ }
+                }
+                rejectProof(error);
+            }
+            else {
+                resolveProof({ namespaceInitPid: pid });
+            }
+        };
         child.stdio[3].on("data", (chunk) => {
             bytes += chunk.toString("utf8");
             if (bytes.length > 65536) {

@@ -189,7 +189,7 @@ export async function runLoopEvidence(workspace: string, request: EvidenceRunReq
   } catch (error) {
     // Revoked operations preserve only private execution output; they cannot publish failure sidecars.
     await withAuthorityCommit(workspace, request.loop_id, { implementation: true, expectedDigest: grant.digest }, async () => {
-      await atomicWriteJson(join(paths.root, "failure.json"), { schema_version: 1, evidence_id: request.evidence_id, state: "NOT_CONSUMABLE", message: error instanceof Error ? error.message : String(error) });
+      await atomicWriteFile(join(paths.root, "failure.json"), canonicalJsonBytes({ schema_version: 1, evidence_id: request.evidence_id, state: "NOT_CONSUMABLE", message: error instanceof Error ? error.message : String(error) }));
     }).catch(() => undefined);
     if (error instanceof LoopError) throw new LoopError(error.code, error.message, { ...error.details, private_capture_path: capture });
     throw new LoopError("RECONCILE_REQUIRED", "Evidence execution or commit failed; private capture retained.", { private_capture_path: capture, cause: error instanceof Error ? error.message : String(error) });

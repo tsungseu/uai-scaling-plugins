@@ -4,7 +4,7 @@ import type { AnalysisWorkflow } from "../contracts/analysis-workflow.js";
 import type { AgentBundle, AgentRequest, AgentResult } from "../contracts/dispatch.js";
 import { assertControlPath, hasAuthorityFence, withAuthorityCommit, checkAuthority, withProjectAuthorityFence } from "./authority-fence.js";
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, readdir, rename, type FileHandle } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, truncate, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -1010,12 +1010,73 @@ class FileLoopLedger implements LoopLedger {
     return committed.snapshot;
   }
 
+  async #quarantineTornTail(): Promise<string | undefined> {
+    const layout = this.layout;
+    let raw: Buffer;
+    try {
+      raw = await readFile(layout.eventsJsonl);
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return undefined;
+      throw error;
+    }
+    if (raw.byteLength === 0 || raw[raw.byteLength - 1] === 0x0a) return undefined;
+    const lastNewline = raw.lastIndexOf(0x0a);
+    const prefixBytes = lastNewline < 0 ? Buffer.alloc(0) : raw.subarray(0, lastNewline + 1);
+    const tornTail = lastNewline < 0 ? raw : raw.subarray(lastNewline + 1);
+    if (prefixBytes.byteLength > 0) {
+      const prefixText = prefixBytes.toString("utf8");
+      let previousHash = GENESIS_DIGEST;
+      for (const [index, line] of prefixText.slice(0, -1).split("\n").entries()) {
+        if (line === "") {
+          throw new LoopError("RECONCILE_REQUIRED", "The event log contains an empty record.", { sequence: index + 1 });
+        }
+        let value: unknown;
+        try {
+          value = JSON.parse(line);
+        } catch {
+          throw new LoopError("RECONCILE_REQUIRED", "The event log contains malformed JSON.", { sequence: index + 1 });
+        }
+        const event = validateSchema<EventRecord>("event", value);
+        const { hash, ...withoutHash } = event;
+        const expectedHash = sha256Hex(Buffer.concat([
+          Buffer.from(previousHash, "utf8"),
+          Buffer.from(canonicalJsonBytes(withoutHash)),
+        ]));
+        if (event.sequence !== index + 1 || event.previous_hash !== previousHash || hash !== expectedHash) {
+          throw new LoopError("RECONCILE_REQUIRED", "The event hash chain is invalid.", { sequence: event.sequence });
+        }
+        previousHash = event.hash;
+      }
+    }
+    const root = quarantineRoot(layout);
+    await mkdir(root, { recursive: true });
+    const destination = join(root, `torn-tail-${randomUUID()}.bin`);
+    await atomicWriteFile(destination, tornTail);
+    await truncate(layout.eventsJsonl, prefixBytes.byteLength);
+    const handle = await open(layout.eventsJsonl, "r+");
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    return destination;
+  }
+
   async recover(): Promise<RecoveryReport> {
-    const verifyRecoveryIdentity = async () => {
+    const verifyRecoveryIdentity = async (allowTornTail: boolean) => {
       const view = await readCommittedLedger(this.layout, { allowStaleSnapshot: true }).catch((error: unknown) => {
+        if (
+          allowTornTail
+          && error instanceof LoopError
+          && error.code === "RECONCILE_REQUIRED"
+          && error.message === "The event log has an incomplete final record."
+        ) {
+          return null;
+        }
         if (error instanceof LoopError && error.code === "SCHEMA_INVALID" && error.details.schema === "loop-authorization") throw new LoopError("AUTHORIZATION_REQUIRED", "Unsupported authorization cannot be reconstructed; start a fresh Loop and preserve the existing evidence.");
         throw error;
       });
+      if (view === null) return;
       if (view.transactions.some(item => item.kind === "AUTHORIZATION")) {
         // This validates v3 identity/digests and committed facts, not live write
         // authority. Terminal or revoked grants must still permit reconstruction.
@@ -1023,16 +1084,20 @@ class FileLoopLedger implements LoopLedger {
         await readLoopAuthority(this.layout.workspaceRoot, this.layout.loopId, { allowStaleSnapshot: true });
       }
     };
-    await verifyRecoveryIdentity();
+    await verifyRecoveryIdentity(true);
     return withProjectAuthorityFence(this.layout.workspaceRoot, async () => {
-      await verifyRecoveryIdentity();
-      return this.#recoverLocked();
+      await verifyRecoveryIdentity(true);
+      return this.#recoverLocked(verifyRecoveryIdentity);
     });
   }
 
-  async #recoverLocked(): Promise<RecoveryReport> {
+  async #recoverLocked(verifyAfterRepair?: (allowTornTail: boolean) => Promise<void>): Promise<RecoveryReport> {
     const lease = await this.#lease();
     try {
+      const quarantinedTornTail = await this.#quarantineTornTail();
+      if (quarantinedTornTail !== undefined && verifyAfterRepair !== undefined) {
+        await verifyAfterRepair(false);
+      }
       const events = await readEvents(this.layout.eventsJsonl);
       assertEventLoop(events, this.layout.loopId);
       const transactions = parseTransactions(events);
@@ -1087,7 +1152,7 @@ class FileLoopLedger implements LoopLedger {
       }
 
       const committedIds = new Set(committed.map((transaction) => transaction.transactionId));
-      const quarantined: string[] = [];
+      const quarantined: string[] = quarantinedTornTail === undefined ? [] : [quarantinedTornTail];
       for (const path of await filesIn(pendingRoot(this.layout))) {
         const destination = await lease.runExclusive(async () => quarantineFile(this.layout, path));
         if (destination !== undefined) quarantined.push(destination);

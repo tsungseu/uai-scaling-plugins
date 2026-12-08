@@ -163,7 +163,7 @@ export async function resolveValidationEnvironment(request: Ros2NativeEnvironmen
   if (process.platform !== "linux") fail("ros2-native requires Linux.");
   const requestCopy = JSON.parse(JSON.stringify(request)) as Ros2NativeEnvironmentRequest;
   const { paths, metadata } = await closure(requestCopy);
-  const root = resolve(options.scratch_root, "environment"); await mkdir(root, { mode: 0o700 });
+  const root = resolve(await realpath(options.scratch_root), "environment"); await mkdir(root, { mode: 0o700 });
   const entries: ValidationClosureEntry[] = []; let bytes = 0;
   for (const path of paths) {
     const entry = await entryFor(path); entries.push(entry);

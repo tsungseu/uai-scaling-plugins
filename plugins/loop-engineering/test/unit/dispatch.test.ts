@@ -48,6 +48,8 @@ function gitEnv(): NodeJS.ProcessEnv {
 test("parallel admission applies the symmetric read-write rule", () => {
   assert.equal(canShareWave({ reads: ["a"], writes: ["b"] }, { reads: ["c"], writes: ["d"] }), true);
   assert.equal(canShareWave({ reads: ["a"], writes: ["b"] }, { reads: ["b"], writes: ["d"] }), false);
+  assert.equal(canShareWave({ reads: ["src/**"], writes: ["docs/a.md"] }, { reads: ["docs/b.md"], writes: ["src/index.ts"] }), false);
+  assert.equal(canShareWave({ reads: ["src"], writes: ["docs/a.md"] }, { reads: ["docs/b.md"], writes: ["src/index.ts"] }), false);
   assert.equal(canShareWave({ reads: "UNKNOWN", writes: ["b"] }, { reads: ["c"], writes: ["d"] }), false);
 });
 

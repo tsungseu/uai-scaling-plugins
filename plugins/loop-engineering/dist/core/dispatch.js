@@ -7,7 +7,7 @@ import { lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } fr
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { LoopError, sha256Hex } from "../contracts/domain.js";
 import { atomicWriteFile, atomicWriteJson, canonicalJsonBytes } from "./atomic-json.js";
-import { openRepositoryCoordinator } from "./coordinator.js";
+import { openRepositoryCoordinator, pathsOverlap } from "./coordinator.js";
 import { evaluateGate, matchesAnyGlob } from "./harness.js";
 import { readCommittedLedger, openLedger } from "./ledger.js";
 import { CONTROL_EXCLUSIONS, canonicalizeExternalRoot, captureExternalRootDigests, digestWorktreePaths, normalizeRelativePath, observeExternalRootWrites, observeWorktreeWrites, } from "./manifests.js";
@@ -43,8 +43,11 @@ function sealedStoragePath(outputRoot, path) {
     return join(outputRoot, normalizePath(path));
 }
 function setsIntersect(left, right) {
-    const rightSet = new Set(right.map(normalizePath));
-    return left.some((path) => rightSet.has(normalizePath(path)));
+    const normalizedRight = right.map(normalizePath);
+    return left.some((path) => {
+        const normalizedLeft = normalizePath(path);
+        return normalizedRight.some((candidate) => pathsOverlap(normalizedLeft, candidate));
+    });
 }
 export function canShareWave(left, right) {
     if (left.reads === "UNKNOWN" || right.reads === "UNKNOWN")
@@ -90,7 +93,7 @@ async function readDispatchState(layout) {
 }
 async function writeDispatchState(layout, state) {
     await mkdir(layout.harnessRoot, { recursive: true });
-    await atomicWriteJson(dispatchStatePath(layout), state);
+    await atomicWriteFile(dispatchStatePath(layout), canonicalJsonBytes(state));
 }
 async function loadH1(layout, digest) {
     const view = await readCommittedLedger(layout);
@@ -341,7 +344,7 @@ async function sealOutputTree(layout, workItemId, attempt, worktree, writes, req
         writes: [...normalizedWrites],
         digests,
     };
-    await atomicWriteJson(patchPath(layout, workItemId, attempt), patch);
+    await atomicWriteFile(patchPath(layout, workItemId, attempt), canonicalJsonBytes(patch));
     return { patch, patchDigest: sha256Hex(canonicalJsonBytes(patch)) };
 }
 function appliedMarkerMatches(marker, patch, patchDigest, targetRoot) {
@@ -412,7 +415,7 @@ async function applySealedPatch(layout, workItemId, attempt, targetWorkspace, ex
         digests: patch.digests,
         patch_digest: patchDigest,
     };
-    await atomicWriteJson(marker, applied);
+    await atomicWriteFile(marker, canonicalJsonBytes(applied));
     return "applied";
 }
 async function releaseReservationLeases(workspace, leaseIds) {
@@ -449,19 +452,21 @@ async function assessWaveInputFreshness(options) {
     // Declared read dependencies must still match WaveInput unless covered by a known
     // pending/integrated write (another sealed result owns that drift).
     const knownWrites = allowed;
+    const observedNormalized = observed.map(normalizePath);
     const readDeps = options.pending.readSet
         .map(normalizeObservedPath)
         .filter((path) => !isHostAbsolutePath(path) && !knownWrites.has(path));
-    const driftedReads = readDeps.filter((path) => observed.map(normalizePath).includes(path));
+    const driftedReads = readDeps.filter((dep) => observedNormalized.some((changed) => pathsOverlap(dep, changed)));
     if (driftedReads.length > 0) {
         return {
             fresh: false,
             reason: "Declared read/write dependencies drifted from the sealed WaveInput.",
         };
     }
-    if (readDeps.length > 0) {
-        const current = await digestWorktreePaths(options.workspace, readDeps);
-        for (const path of readDeps) {
+    const exactReadDeps = readDeps.filter((dep) => !/[*?]/u.test(dep));
+    if (exactReadDeps.length > 0) {
+        const current = await digestWorktreePaths(options.workspace, exactReadDeps);
+        for (const path of exactReadDeps) {
             if (current[path] === undefined || current[path] === sha256Hex("deleted")) {
                 return {
                     fresh: false,
@@ -684,12 +689,12 @@ async function reserveDispatchUnderControl(request) {
             canonicalExternalRoots.push(canonical);
             Object.assign(externalBaselineDigests, await captureExternalRootDigests(canonical));
         }
-        await atomicWriteJson(join(attemptRoot, "baseline.json"), {
+        await atomicWriteFile(join(attemptRoot, "baseline.json"), canonicalJsonBytes({
             base_sha: wave.base_sha,
             digests: baselineDigests,
             external_write_roots: canonicalExternalRoots,
             external_digests: externalBaselineDigests,
-        });
+        }));
         const nextState = {
             ...state,
             next_fencing_token: fencingToken + 1,

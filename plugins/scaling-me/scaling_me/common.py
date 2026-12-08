@@ -23,15 +23,21 @@ def read(path):
 
 
 def save(path, value):
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
-        try:
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, delete=False
+        ) as f:
+            tmp_name = f.name
             json.dump(value, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
             f.write("\n")
-        except BaseException:
-            Path(f.name).unlink()
-            raise
-    os.replace(f.name, path)
+        os.replace(tmp_name, path)
+    except BaseException:
+        if tmp_name is not None:
+            Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 def sha(path):

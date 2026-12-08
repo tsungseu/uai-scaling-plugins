@@ -197,7 +197,7 @@ export async function resolveValidationEnvironment(request, options) {
         fail("ros2-native requires Linux.");
     const requestCopy = JSON.parse(JSON.stringify(request));
     const { paths, metadata } = await closure(requestCopy);
-    const root = resolve(options.scratch_root, "environment");
+    const root = resolve(await realpath(options.scratch_root), "environment");
     await mkdir(root, { mode: 0o700 });
     const entries = [];
     let bytes = 0;

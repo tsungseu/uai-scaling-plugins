@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, realpath, rename } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { LoopError, sha256Hex, type LoopId } from "../contracts/domain.js";
-import { atomicWriteJson, canonicalJsonBytes } from "./atomic-json.js";
+import { atomicWriteFile, canonicalJsonBytes } from "./atomic-json.js";
 import { acquireLock, withOrderedLocks, type LockClock } from "./lock.js";
 import { resolveCoordinationRoot } from "./paths.js";
 import { childProcessState, withChildSlotGuard, type ChildSlot } from "./child-slots.js";
@@ -111,7 +111,7 @@ function normalizeRepoPath(path: string): string {
   return path.replace(/\\/gu, "/").replace(/^\.\//u, "").replace(/\/+$/u, "");
 }
 
-function pathsOverlap(left: string, right: string): boolean {
+export function pathsOverlap(left: string, right: string): boolean {
   const a = normalizeRepoPath(left);
   const b = normalizeRepoPath(right);
   if (a === b) return true;
@@ -359,7 +359,7 @@ class Coordinator implements RepositoryCoordinator {
             next_fencing_token: fencingToken + 1,
             leases: [...state.leases, lease],
           };
-          await atomicWriteJson(repositoryStatePath(this.root), next);
+          await atomicWriteFile(repositoryStatePath(this.root), canonicalJsonBytes(next));
           await appendCoordinatorEvent(this.root, "LEASE_COMMIT", {
             lease_id: lease.leaseId,
             fencing_token: lease.fencingToken,
@@ -419,7 +419,7 @@ class Coordinator implements RepositoryCoordinator {
           ));
           const next: RepositoryState = { ...read.state, leases };
           await appendCoordinatorEvent(this.root, "LEASE_RELEASE_INTENT", { lease_id: leaseId });
-          await atomicWriteJson(repositoryStatePath(this.root), next);
+          await atomicWriteFile(repositoryStatePath(this.root), canonicalJsonBytes(next));
           await appendCoordinatorEvent(this.root, "LEASE_RELEASE_COMMIT", { lease_id: leaseId });
         })));
       },
@@ -449,7 +449,7 @@ class Coordinator implements RepositoryCoordinator {
           } catch (error) {
             if (errorCode(error) !== "ENOENT") throw error;
           }
-          await atomicWriteJson(repositoryStatePath(this.root), emptyState());
+          await atomicWriteFile(repositoryStatePath(this.root), canonicalJsonBytes(emptyState()));
           await appendCoordinatorEvent(this.root, "COORDINATOR_RECONCILE", {
             outcome: "STATE_REBUILT",
             quarantined_paths: quarantinedPaths,
@@ -459,7 +459,7 @@ class Coordinator implements RepositoryCoordinator {
 
         if (read.kind === "MISSING") {
           await mkdir(this.root, { recursive: true });
-          await atomicWriteJson(repositoryStatePath(this.root), emptyState());
+          await atomicWriteFile(repositoryStatePath(this.root), canonicalJsonBytes(emptyState()));
           return { outcome: "CLEAN", releasedLeaseIds, quarantinedPaths };
         }
 
@@ -474,7 +474,7 @@ class Coordinator implements RepositoryCoordinator {
           return { outcome: "CLEAN", releasedLeaseIds, quarantinedPaths };
         }
         const next: RepositoryState = { ...read.state, leases };
-        await atomicWriteJson(repositoryStatePath(this.root), next);
+        await atomicWriteFile(repositoryStatePath(this.root), canonicalJsonBytes(next));
         await appendCoordinatorEvent(this.root, "COORDINATOR_RECONCILE", {
           outcome: "EXPIRED_LEASES_RELEASED",
           released_lease_ids: releasedLeaseIds,

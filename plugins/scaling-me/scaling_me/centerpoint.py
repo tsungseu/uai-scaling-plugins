@@ -1,7 +1,7 @@
 """Offline, single-sweep CenterPoint Tiny v4.1 adapter for the supplied HF bundle."""
 from hashlib import sha256
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
 import numpy as np
@@ -180,7 +180,7 @@ class Tiny:
                 for f in item["files"]
                 if f["repo_path"].endswith("ml_package.param.yaml")
             )
-            folder = Path(cfg).parent
+            folder = PurePosixPath(cfg).parent
 
             def params(name):
                 return yaml.safe_load(archive.read(str(name)))["/**"]["ros__parameters"]

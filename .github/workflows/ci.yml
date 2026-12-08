@@ -60,6 +60,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run schema:check
       - run: npm run check:dist
-      - run: npm run validate:plugin
+      - run: node dist/cli/validate-plugin.js --skip-check-dist
       - run: git diff --check
       - run: node ../../.github/check-marketplace.mjs

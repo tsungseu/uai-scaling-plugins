@@ -182,9 +182,16 @@ function parseArguments(argv) {
 }
 export async function main(argv) {
     try {
+        if (argv.includes("--help") || argv.includes("-h")) {
+            process.stdout.write("Usage: triggerctl classify [--prompt <text>] [--workspace <dir>] [--loop-id <id>] [--policy <path>] [--context <path>]\n");
+            return 0;
+        }
         const parsed = parseArguments(argv);
         let prompt = parsed.options.prompt;
         if (prompt === undefined) {
+            if (process.stdin.isTTY) {
+                throw new UsageError("Provide --prompt <text> or pipe a prompt via stdin.");
+            }
             prompt = await readStdin();
         }
         const input = { prompt };

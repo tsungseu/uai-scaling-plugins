@@ -10,7 +10,7 @@ import type { AgentBundle, AgentRequest, AgentResult, WaveInput } from "../contr
 import { LoopError, sha256Hex, type Digest, type LoopId } from "../contracts/domain.js";
 import type { H1Harness } from "../contracts/harness.js";
 import { atomicWriteFile, atomicWriteJson, canonicalJsonBytes } from "./atomic-json.js";
-import { openRepositoryCoordinator, type RepositoryLease } from "./coordinator.js";
+import { openRepositoryCoordinator, pathsOverlap, type RepositoryLease } from "./coordinator.js";
 import { evaluateGate, matchesAnyGlob, type HarnessFacts } from "./harness.js";
 import { readCommittedLedger, openLedger } from "./ledger.js";
 import {
@@ -182,8 +182,11 @@ function sealedStoragePath(outputRoot: string, path: string): string {
 }
 
 function setsIntersect(left: readonly string[], right: readonly string[]): boolean {
-  const rightSet = new Set(right.map(normalizePath));
-  return left.some((path) => rightSet.has(normalizePath(path)));
+  const normalizedRight = right.map(normalizePath);
+  return left.some((path) => {
+    const normalizedLeft = normalizePath(path);
+    return normalizedRight.some((candidate) => pathsOverlap(normalizedLeft, candidate));
+  });
 }
 
 export function canShareWave(left: WaveSets, right: WaveSets): boolean {
@@ -229,7 +232,7 @@ async function readDispatchState(layout: LoopLayout): Promise<DispatchState> {
 
 async function writeDispatchState(layout: LoopLayout, state: DispatchState): Promise<void> {
   await mkdir(layout.harnessRoot, { recursive: true });
-  await atomicWriteJson(dispatchStatePath(layout), state);
+  await atomicWriteFile(dispatchStatePath(layout), canonicalJsonBytes(state));
 }
 
 async function loadH1(layout: LoopLayout, digest: Digest): Promise<H1Harness> {
@@ -520,7 +523,7 @@ async function sealOutputTree(
     writes: [...normalizedWrites],
     digests,
   };
-  await atomicWriteJson(patchPath(layout, workItemId, attempt), patch);
+  await atomicWriteFile(patchPath(layout, workItemId, attempt), canonicalJsonBytes(patch));
   return { patch, patchDigest: sha256Hex(canonicalJsonBytes(patch)) };
 }
 
@@ -608,7 +611,7 @@ async function applySealedPatch(
     digests: patch.digests,
     patch_digest: patchDigest,
   };
-  await atomicWriteJson(marker, applied);
+  await atomicWriteFile(marker, canonicalJsonBytes(applied));
   return "applied";
 }
 
@@ -656,19 +659,21 @@ async function assessWaveInputFreshness(options: {
   // Declared read dependencies must still match WaveInput unless covered by a known
   // pending/integrated write (another sealed result owns that drift).
   const knownWrites = allowed;
+  const observedNormalized = observed.map(normalizePath);
   const readDeps = options.pending.readSet
     .map(normalizeObservedPath)
     .filter((path) => !isHostAbsolutePath(path) && !knownWrites.has(path));
-  const driftedReads = readDeps.filter((path) => observed.map(normalizePath).includes(path));
+  const driftedReads = readDeps.filter((dep) => observedNormalized.some((changed) => pathsOverlap(dep, changed)));
   if (driftedReads.length > 0) {
     return {
       fresh: false,
       reason: "Declared read/write dependencies drifted from the sealed WaveInput.",
     };
   }
-  if (readDeps.length > 0) {
-    const current = await digestWorktreePaths(options.workspace, readDeps);
-    for (const path of readDeps) {
+  const exactReadDeps = readDeps.filter((dep) => !/[*?]/u.test(dep));
+  if (exactReadDeps.length > 0) {
+    const current = await digestWorktreePaths(options.workspace, exactReadDeps);
+    for (const path of exactReadDeps) {
       if (current[path] === undefined || current[path] === sha256Hex("deleted")) {
         return {
           fresh: false,
@@ -908,12 +913,12 @@ async function reserveDispatchUnderControl(request: DispatchReservation): Promis
       canonicalExternalRoots.push(canonical);
       Object.assign(externalBaselineDigests, await captureExternalRootDigests(canonical));
     }
-    await atomicWriteJson(join(attemptRoot, "baseline.json"), {
+    await atomicWriteFile(join(attemptRoot, "baseline.json"), canonicalJsonBytes({
       base_sha: wave.base_sha,
       digests: baselineDigests,
       external_write_roots: canonicalExternalRoots,
       external_digests: externalBaselineDigests,
-    });
+    }));
 
     const nextState: DispatchState = {
       ...state,

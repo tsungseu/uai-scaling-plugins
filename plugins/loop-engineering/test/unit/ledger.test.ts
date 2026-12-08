@@ -2,14 +2,14 @@ import { initializeLoop } from "../../src/core/initialization.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { sha256Hex, type Digest } from "../../src/contracts/domain.js";
 import type { Checkpoint } from "../../src/contracts/release.js";
 import { atomicWriteJson, canonicalJsonBytes } from "../../src/core/atomic-json.js";
-import { openLedger, type LedgerCursor, type TransactionKind } from "../../src/core/ledger.js";
+import { openLedger, readCommittedLedger, type LedgerCursor, type TransactionKind } from "../../src/core/ledger.js";
 import { reconcileLockGuard, type LockClock } from "../../src/core/lock.js";
 import { parseLoopId, resolveLayout, type LoopLayout } from "../../src/core/paths.js";
 
@@ -421,7 +421,7 @@ test("new-ledger initialization holds the fenced boundary and cannot race an ove
     first.then(() => "COMPLETED_WITHOUT_FENCE" as const),
   ]);
   assert.equal(outcome, "ENTERED");
-  const guardOwner = JSON.parse(await readFile(join(dirname(layout.loopRoot), ".pi-fence.lock", "owner.json"), "utf8")) as { nonce: string };
+  const guardOwner = JSON.parse(await readFile(join(`${layout.loopRoot}.fence-guard.lock`, "owner.json"), "utf8")) as { nonce: string };
   clock.advance(25 * 60 * 60 * 1_000);
   await assert.rejects(
     reconcileLockGuard({ target: layout.loopRoot, expectedNonce: guardOwner.nonce, clock }),
@@ -460,4 +460,24 @@ test("new-ledger initialization holds the fenced boundary and cannot race an ove
   const { ledger } = await first;
   await ledger.transition("ORIENTING", "ACTIVE", await ledger.cursor());
   assert.equal((await (await openLedger(layout, { clock })).snapshot()).phase, "ORIENTING");
+});
+
+test("ledger.recover quarantines an incomplete torn final append while readCommittedLedger fails closed", async (t) => {
+  const { layout, ledger } = await createLedger(t);
+  await ledger.transition("ORIENTING", "ACTIVE", await ledger.cursor());
+  const original = await readFile(layout.eventsJsonl);
+  await writeFile(layout.eventsJsonl, Buffer.concat([original, Buffer.from('{"schema_version":1,"truncated":true', "utf8")]));
+
+  await assert.rejects(
+    readCommittedLedger(layout),
+    (error: unknown) => String(error).includes("RECONCILE_REQUIRED"),
+  );
+
+  const report = await ledger.recover();
+  const recovered = await readCommittedLedger(layout);
+  assert.equal(recovered.snapshot.phase, "ORIENTING");
+  assert.equal(recovered.snapshot.loop_id, layout.loopId);
+  const quarantineFiles = await readdir(join(layout.loopRoot, ".ledger", "quarantine"));
+  assert.ok(quarantineFiles.some((name) => name.startsWith("torn-tail-")), "torn tail must be preserved in quarantine");
+  assert.ok(report.quarantinedArtifacts.some((path) => path.includes("torn-tail-")));
 });

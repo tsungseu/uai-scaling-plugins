@@ -100,16 +100,19 @@ def main():
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1] / "prepared" / "source")
     parser.add_argument("--cache", type=Path, help="optional Hugging Face cache on the preparation machine")
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--profile", choices=PROFILES, default="core")
+    selection.add_argument("--profile", choices=PROFILES, default="full")
     selection.add_argument("--models", nargs="+", choices=MODELS)
     args = parser.parse_args()
 
     failed = []
     count = 0
+    root = args.root.resolve()
     for key in dict.fromkeys(args.models or PROFILES[args.profile]):
         repo, revision, files = MODELS[key]
         for name, size, checksum in files:
-            target = args.root / key / name
+            target = (root / key / name).resolve()
+            if not target.is_relative_to(root):
+                raise ValueError(f"File would be outside the model directory: {name}")
             if not valid(target, size, checksum):
                 if args.action == "verify":
                     failed.append(str(target))

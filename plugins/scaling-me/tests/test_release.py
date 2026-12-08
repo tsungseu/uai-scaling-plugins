@@ -2,6 +2,7 @@
 from hashlib import sha256
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -35,7 +36,7 @@ class ReleaseContracts(unittest.TestCase):
                                         "verify", "--profile", profile, *args], cwd=tmp,
                                        capture_output=True, text=True)
                     self.assertEqual(p.returncode, 1)
-                    self.assertIn(str(expected) + "/", p.stderr)
+                    self.assertIn(str(expected) + os.sep, p.stderr)
             self.assertFalse((root / "prepared").exists())
 
     def test_sample_publication(self):

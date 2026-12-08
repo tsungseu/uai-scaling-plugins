@@ -8,9 +8,10 @@ import { ANALYSIS_PROVIDER_SCHEMA_FILE, analysisDependency, analysisProviderOutp
 import type { AnalysisReceipt } from "../contracts/analysis-workflow.js";
 import { readCurrentSourceSnapshot } from "../core/subject-snapshot.js";
 import { assertAnalysisReadiness } from "../core/analysis-validation.js";
-import { parseLoopId } from "../core/paths.js";
+import { parseLoopId, resolveCoordinationRoot } from "../core/paths.js";
 import { reserveChildSlot, prepareChildSpawn, startChildSlot, releaseChildSlot, readChildSlots, cancelReservedChildSlot } from "../core/child-slots.js";
 import { assertManagedProcessAvailable, spawnManagedProcess } from "../core/managed-process.js";
+import { userInfo } from "node:os";
 import { mkdir, open, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -196,7 +197,19 @@ async function runIndependentSession(request: ReviewSessionRequest, analysis?: A
     }
     await observe("task", undefined, "queued");
     await prepareChildSpawn(slotWorkspace, slot);
-    const managed = await spawnManagedProcess("codex", argv, { cwd: workspace });
+    const externalReadOnlyRoots = [
+      join(userInfo().homedir, ".local", "state", "physical-ai-loop-engineering"),
+    ];
+    try {
+      const coordinationRoot = await resolveCoordinationRoot(slotWorkspace);
+      const relCoord = relative(workspace, coordinationRoot);
+      if (relCoord === ".." || relCoord.startsWith(`..${sep}`) || isAbsolute(relCoord)) {
+        externalReadOnlyRoots.push(coordinationRoot);
+      }
+    } catch {
+      // Best-effort defense-in-depth pinning; Codex read-only sandbox remains enforced.
+    }
+    const managed = await spawnManagedProcess("codex", argv, { cwd: workspace, externalReadOnlyRoots });
     execution = await new Promise((resolvePromise, rejectPromise) => {
       const child = managed.child;
       let bytes = 0;
