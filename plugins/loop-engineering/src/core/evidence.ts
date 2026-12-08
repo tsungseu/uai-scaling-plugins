@@ -2,8 +2,9 @@ import { tmpdir } from "node:os";
 import { constants } from "node:fs";
 import { checkAuthority, withAuthorityCommit, assertControlPath } from "./authority-fence.js";
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { LoopError, sha256Hex, type Digest, type EnvironmentNode, type LoopId } from "../contracts/domain.js";
+const UNVERIFIED_EXECUTABLE_DIGEST = "0".repeat(64) as Digest;
 import type { CommandEvidenceRecord, ObservationEvidenceRecord, ContentManifest, EvidenceRecord, H1Harness, SystemCxxRequest, SystemCxxEvidence } from "../contracts/harness.js";
 import type { WaveInput } from "../contracts/dispatch.js";
 import { atomicWriteJson, atomicWriteFile, canonicalJsonBytes } from "./atomic-json.js";
@@ -276,7 +277,7 @@ async function publishAnalysisEvidence(workspace: string, snapshot: SourceSnapsh
       for (const entry of manifest.entries) {
         const destination = resolve(layout.workspaceRoot, entry.path);
         const local = relative(paths.root, destination);
-        if (local.startsWith("..") || local === "") throw new LoopError("SCHEMA_INVALID", "Evidence output escaped its dedicated directory.");
+        if (local === "" || local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local)) throw new LoopError("SCHEMA_INVALID", "Evidence output escaped its dedicated directory.");
         const bytes = await readOrdinaryFile(capture, local);
         if (sha256Hex(bytes) !== entry.digest) throw new LoopError("HARNESS_DRIFT", "Private capture changed before publication.");
         await mkdir(dirname(destination), { recursive: true });
@@ -358,10 +359,9 @@ async function runAnalysisEvidence(workspace: string, request: EvidenceRunReques
       if (readiness === undefined || readiness.status === "READY") await assertIsolationAvailable(context);
     } catch (error) {
       setupError = error;
-      // Capture truthful NOT_RUN evidence even when the launcher cannot initialize.
-      const executablePath = await realpath(request.executable);
+      // Capture truthful NOT_RUN evidence without reading unvalidated host paths.
       await mkdir(scratchRoot, { recursive: true });
-      context = { snapshotRoot: sourceRoot, scratchRoot, executablePath, executableDigest: sha256Hex(await readFile(executablePath)), bwrapPath: "/usr/bin/bwrap" };
+      context = { snapshotRoot: sourceRoot, scratchRoot, executablePath: request.executable, executableDigest: UNVERIFIED_EXECUTABLE_DIGEST, bwrapPath: "/usr/bin/bwrap" };
     }
     const versionContext = { ...context, scratchRoot: join(temporary, "version-scratch") };
     await mkdir(versionContext.scratchRoot, { recursive: true, mode: 0o700 });
@@ -409,8 +409,8 @@ async function runAnalysisEvidence(workspace: string, request: EvidenceRunReques
       tool_versions: { ...(versionPassed ? { [context.executablePath]: (version.stdout.length ? version.stdout : version.stderr).toString("utf8").trim() } : {}), ...(toolchain?.probes[0]?.exit_code === 0 ? { [toolchain.compiler_path]: (toolchain.probes[0].stdout || toolchain.probes[0].stderr).trim() } : {}) },
       stdout_path: join(paths.root, `${request.evidence_id}.stdout.bin`), stdout_digest: sha256Hex(execution.stdout), stderr_path: join(paths.root, `${request.evidence_id}.stderr.bin`), stderr_digest: sha256Hex(execution.stderr),
       artifact_manifest_digest: manifest.digest, result: !commandStarted ? "NOT_RUN" : failureStage === undefined ? "PASS" : "FAIL" };
-    if (sha256Hex(await readFile(context.executablePath)) !== context.executableDigest) throw new LoopError("HARNESS_DRIFT", "Executable changed during evidence execution.");
-    if (toolchain && sha256Hex(await readFile(toolchain.compiler_path)) !== toolchain.compiler_digest) throw new LoopError("HARNESS_DRIFT", "Compiler changed during evidence execution.");
+    if (setupError === undefined && sha256Hex(await readFile(context.executablePath)) !== context.executableDigest) throw new LoopError("HARNESS_DRIFT", "Executable changed during evidence execution.");
+    if (setupError === undefined && toolchain && sha256Hex(await readFile(toolchain.compiler_path)) !== toolchain.compiler_digest) throw new LoopError("HARNESS_DRIFT", "Compiler changed during evidence execution.");
     if (commandStarted && resolvedEnvironment && readiness) await assertValidationEnvironmentCurrent(resolvedEnvironment, readiness);
     return await publishAnalysisEvidence(workspace, snapshot, record, capture, manifest) as CommandEvidenceRecord;
   } finally { await rm(temporary, { recursive: true, force: true }); }

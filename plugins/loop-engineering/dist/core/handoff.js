@@ -4,8 +4,8 @@ import { withPlanRevisionControl, assertPlanRevisionAllowsDispatch } from "./pla
 import { readProjectPolicy } from "./project-policy.js";
 import { assertJointReviewPassed, reviewSubjectDigest } from "./review-rounds.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { runTrustedGit } from "./trusted-git.js";
 import { basename, join } from "node:path";
 import { LoopError, sha256Hex, } from "../contracts/domain.js";
 import { atomicWriteFile, atomicWriteJson, canonicalJsonBytes } from "./atomic-json.js";
@@ -20,26 +20,19 @@ import { validateSchema } from "./schema.js";
 import { readProjectPolicyDigest, assertCurrentProjectPolicy } from "./project-policy.js";
 import { resolveActivation } from "./activation.js";
 import { initializeLoop } from "./initialization.js";
-export function gitRevParseHead(workspace) {
-    return new Promise((resolvePromise, rejectPromise) => {
-        const child = spawn("git", ["-C", workspace, "rev-parse", "HEAD"], {
-            stdio: ["ignore", "pipe", "pipe"],
-            windowsHide: true,
-            env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-        });
-        const stdout = [];
-        const stderr = [];
-        child.stdout.on("data", (chunk) => stdout.push(chunk));
-        child.stderr.on("data", (chunk) => stderr.push(chunk));
-        child.on("error", rejectPromise);
-        child.on("close", (code) => {
-            if (code !== 0) {
-                rejectPromise(new Error(Buffer.concat(stderr).toString("utf8") || `git rev-parse exited ${code}`));
-                return;
-            }
-            resolvePromise(Buffer.concat(stdout).toString("utf8").trim());
-        });
+export async function gitRevParseHead(workspace) {
+    const result = await runTrustedGit(workspace, ["rev-parse", "HEAD"], {
+        timeoutMs: 10_000,
+        maxStdoutBytes: 1024 * 1024,
+        maxStderrBytes: 1024 * 1024,
     });
+    if (result.timedOut) {
+        throw new Error("git rev-parse HEAD timed out");
+    }
+    if (result.code !== 0) {
+        throw new Error(result.stderr.toString("utf8") || `git rev-parse exited ${result.code}`);
+    }
+    return result.stdout.toString("utf8").trim();
 }
 export async function digestEvidenceIndex(evidenceRoot) {
     const entries = [];

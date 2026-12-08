@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import stat
 import tempfile
 from pathlib import Path
 
@@ -10,8 +11,15 @@ def require(condition, message):
         raise ValueError(str(message))
 
 
+def _regular_file(path):
+    p = Path(path)
+    st = p.stat()
+    require(stat.S_ISREG(st.st_mode), f"expected a regular file: {p}")
+    return p
+
+
 def read(path):
-    return json.loads(Path(path).read_bytes())
+    return json.loads(_regular_file(path).read_bytes())
 
 
 def save(path, value):
@@ -28,7 +36,7 @@ def save(path, value):
 
 def sha(path):
     h = hashlib.sha256()
-    with Path(path).open("rb") as f:
+    with _regular_file(path).open("rb") as f:
         for block in iter(lambda: f.read(1024 * 1024), b""):
             h.update(block)
     return h.hexdigest()

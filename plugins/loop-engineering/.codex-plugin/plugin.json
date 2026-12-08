@@ -26,7 +26,7 @@
       "Write"
     ],
     "defaultPrompt": [
-      "$loop-engineering implement the task with reviewed planning, bounded agents, verification, and project knowledge."
+      "$loop-engineering handle this task, preserving its implementation, planning or review scope, with independent reviews and project knowledge."
     ]
   }
 }

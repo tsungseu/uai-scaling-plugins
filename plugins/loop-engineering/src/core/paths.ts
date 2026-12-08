@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
-import { lstat, realpath } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { lstat, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { LoopError, type LoopId } from "../contracts/domain.js";
+import { captureProcess, trustedGitExecutable } from "./trusted-git.js";
 
 const LOOP_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 const GIT_REPOSITORY_ENVIRONMENT_KEYS = new Set([
@@ -95,7 +96,8 @@ function comparablePath(path: string): string {
   return process.platform === "win32" ? path.toLowerCase() : path;
 }
 
-async function resolveThroughExistingParent(path: string): Promise<string> {
+async function resolveThroughExistingParent(path: string, hops = 0): Promise<string> {
+  if (hops > 40) throw new Error(`Too many symbolic links while resolving: ${path}`);
   let current = path;
   const missingSegments: string[] = [];
 
@@ -105,6 +107,17 @@ async function resolveThroughExistingParent(path: string): Promise<string> {
       return resolve(existing, ...missingSegments.reverse());
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      let linkStat: Stats | null = null;
+      try {
+        linkStat = await lstat(current);
+      } catch (lstatError) {
+        if ((lstatError as NodeJS.ErrnoException).code !== "ENOENT") throw lstatError;
+      }
+      if (linkStat?.isSymbolicLink()) {
+        const target = await readlink(current);
+        const next = resolve(dirname(current), target, ...missingSegments.reverse());
+        return resolveThroughExistingParent(next, hops + 1);
+      }
       const parent = dirname(current);
       if (parent === current) throw error;
       missingSegments.push(basename(current));
@@ -165,47 +178,53 @@ function gitProbeEnvironment(): GitProbeEnvironment {
   return { env, pollutedKeys: [...new Set(pollutedKeys)].sort() };
 }
 
-function gitCommonDirectory(workspace: string, environment: NodeJS.ProcessEnv): Promise<GitProbeResult> {
-  return new Promise((resolvePromise) => {
-    let settled = false;
-    const settle = (result: GitProbeResult): void => {
-      if (settled) return;
-      settled = true;
-      resolvePromise(result);
+async function gitCommonDirectory(workspace: string, environment: NodeJS.ProcessEnv): Promise<GitProbeResult> {
+  if ((environment.PATH ?? "") === "" && process.env.PAI_LOOP_GIT_PATH === undefined) {
+    return {
+      kind: "FAILED",
+      details: { cause: "PATH is empty; Git cannot be resolved.", error_code: "ENOENT" },
     };
-    const child = spawn(
-      "git",
-      ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+  }
+  let executable: string;
+  try {
+    executable = await trustedGitExecutable(workspace);
+  } catch (error) {
+    return {
+      kind: "FAILED",
+      details: { cause: error instanceof Error ? error.message : String(error), error_code: (error as NodeJS.ErrnoException).code ?? "UNKNOWN" },
+    };
+  }
+  try {
+    const result = await captureProcess(
+      executable,
+      ["--no-optional-locks", "-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"],
       {
         env: environment,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
+        timeoutMs: 10_000,
+        maxStdoutBytes: 1024 * 1024,
+        maxStderrBytes: 1024 * 1024,
       },
     );
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
-    child.on("error", (error) => settle({
-      kind: "FAILED",
-      details: { cause: error.message, error_code: (error as NodeJS.ErrnoException).code ?? "UNKNOWN" },
-    }));
-    child.on("close", (code) => {
-      const stderr = Buffer.concat(stderrChunks).toString("utf8").replace(/[\r\n]+$/u, "");
-      if (code !== 0) {
-        if (/\bnot a git repository\b/iu.test(stderr)) {
-          settle({ kind: "NOT_REPOSITORY" });
-        } else {
-          settle({ kind: "FAILED", details: { exit_code: code, stderr } });
-        }
-        return;
+    if (result.timedOut) {
+      return { kind: "FAILED", details: { cause: "Git common-dir probe timed out.", exit_code: result.code } };
+    }
+    const stderr = result.stderr.toString("utf8").replace(/[\r\n]+$/u, "");
+    if (result.code !== 0) {
+      if (/\bnot a git repository\b/iu.test(stderr)) {
+        return { kind: "NOT_REPOSITORY" };
       }
-      const output = Buffer.concat(stdoutChunks).toString("utf8").replace(/[\r\n]+$/u, "");
-      settle(output === ""
-        ? { kind: "FAILED", details: { exit_code: code, stderr, cause: "Git returned an empty common directory." } }
-        : { kind: "FOUND", path: output });
-    });
-  });
+      return { kind: "FAILED", details: { exit_code: result.code, stderr } };
+    }
+    const output = result.stdout.toString("utf8").replace(/[\r\n]+$/u, "");
+    return output === ""
+      ? { kind: "FAILED", details: { exit_code: result.code, stderr, cause: "Git returned an empty common directory." } }
+      : { kind: "FOUND", path: output };
+  } catch (error) {
+    return {
+      kind: "FAILED",
+      details: { cause: error instanceof Error ? error.message : String(error), error_code: (error as NodeJS.ErrnoException).code ?? "UNKNOWN" },
+    };
+  }
 }
 
 async function hasGitMarker(workspace: string): Promise<boolean> {

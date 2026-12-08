@@ -17,6 +17,6 @@
 interface:
   display_name: "Loop Engineering"
   short_description: "Persistent implementation, planning and review loops"
-  default_prompt: "Use $loop-engineering for this task, preserving its implementation, planning or review scope, with independent reviews and project knowledge."
+  default_prompt: "$loop-engineering handle this task, preserving its implementation, planning or review scope, with independent reviews and project knowledge."
 policy:
   allow_implicit_invocation: true

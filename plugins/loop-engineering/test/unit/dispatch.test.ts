@@ -716,3 +716,51 @@ test("new committed WaveInput permits a later reviewed batch on the same source 
   await run("wave-two", current, next, 3);
   assert.equal(await readFile(join(root, "src/a.ts"), "utf8"), "export const a = 3;\n");
 });
+
+test("reserveDispatch enforces H1 writable_paths, traversal blocks, and external root boundaries", async (t) => {
+  const { root, loopId, h1, wave } = await seedWorkspace(t);
+  const external = await mkdtemp(join(tmpdir(), "pai-dispatch-ext-scope-"));
+  const siblingEvil = `${external}-evil`;
+  await mkdir(siblingEvil, { recursive: true });
+  t.after(async () => {
+    await rm(external, { recursive: true, force: true });
+    await rm(siblingEvil, { recursive: true, force: true });
+  });
+
+  // Relative path outside H1 writable_paths ("src/**")
+  await assert.rejects(
+    reserveDispatch(reservation(root, loopId, h1, wave, {
+      workItemId: "oob-rel",
+      writeSet: ["README.md"],
+    })),
+    /DISPATCH_REJECTED|writable_paths/i,
+  );
+  // Path traversal and control path exclusion
+  for (const badPath of ["../escape.txt", "src/../../escape.txt", ".ai-loop/state.json", ".git/config"]) {
+    await assert.rejects(
+      reserveDispatch(reservation(root, loopId, h1, wave, {
+        workItemId: `bad-${badPath}`,
+        writeSet: [badPath],
+      })),
+      /DISPATCH_REJECTED/i,
+    );
+  }
+  // Host-absolute path without externalWriteRoots
+  await assert.rejects(
+    reserveDispatch(reservation(root, loopId, h1, wave, {
+      workItemId: "abs-no-ext",
+      writeSet: [join(external, "out.txt")],
+    })),
+    /DISPATCH_REJECTED/i,
+  );
+  // Sibling directory sharing a string prefix must not bypass separator containment
+  await assert.rejects(
+    reserveDispatch(reservation(root, loopId, h1, wave, {
+      workItemId: "ext-prefix-evil",
+      writeSet: [join(siblingEvil, "out.txt")],
+      externalWriteRoots: [external],
+      hostEnforcedExternalWrite: true,
+    })),
+    /DISPATCH_REJECTED/i,
+  );
+});

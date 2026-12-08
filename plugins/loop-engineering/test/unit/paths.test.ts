@@ -86,3 +86,27 @@ test("non-Git workspaces coordinate below their canonical workspace", async (t) 
     join(await realpath(root), ".ai-loop", "coordination"),
   );
 });
+
+test("assertContained rejects dangling symlinks escaping outside canonical root", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "pai-dangling-root-"));
+  const outside = await mkdtemp(join(tmpdir(), "pai-dangling-out-"));
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  });
+  const escapeLink = join(root, "escape-dangling");
+  const insideLink = join(root, "inside-dangling");
+  try {
+    await symlink(join(outside, "nonexistent.txt"), escapeLink);
+    await symlink(join(root, "future-inside.txt"), insideLink);
+  } catch (error) {
+    if (["EPERM", "ENOTSUP"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+      t.skip("File symlinks require unavailable platform privileges.");
+      return;
+    }
+    throw error;
+  }
+  await assert.rejects(assertContained(root, escapeLink), /outside the canonical root/i);
+  const allowed = await assertContained(root, insideLink);
+  assert.equal(allowed, join(await realpath(root), "future-inside.txt"));
+});
