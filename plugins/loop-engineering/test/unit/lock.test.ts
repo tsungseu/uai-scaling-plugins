@@ -380,7 +380,7 @@ test("foreign and malformed expired guard owners fail closed", async (t) => {
   t.after(() => rm(root, { recursive: true, force: true }));
   const guard = await acquireLockGuard({ target, ownerId: "owner", ttlMs: 1, clock });
   clock.advance(2);
-  const path = join(root, ".pi-fence.lock", "owner.json");
+  const path = join(`${target}.fence-guard.lock`, "owner.json");
   const owner = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
   await import("../../src/core/atomic-json.js").then(({ atomicWriteJson }) => atomicWriteJson(path, {
     ...owner,
@@ -459,4 +459,40 @@ test("file-lock reconciliation persists its record before quarantine rename", as
   const record = JSON.parse(await readFile(join(root, recordName), "utf8"));
   assert.equal(record.outcome, "MALFORMED_OWNER_QUARANTINED");
   assert.equal((await stat(record.quarantinePath)).isFile(), true);
+});
+
+test("sibling targets in the same directory do not contend on each other's critical guard", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "pai-lock-siblings-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const guardA = await acquireLockGuard({ target: join(root, "loop-a"), ownerId: "owner-a", ttlMs: 60_000 });
+  const guardB = await acquireLockGuard({ target: join(root, "loop-b"), ownerId: "owner-b", ttlMs: 60_000 });
+  await guardB.release();
+  await guardA.release();
+});
+
+test("an unexpired guard whose owner process died can be reconciled immediately without waiting for 24h TTL", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "pai-lock-unexpired-dead-"));
+  const target = join(root, "resource");
+  const moduleUrl = new URL("../../src/core/lock.js", import.meta.url).href;
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const script = `
+    const { acquireLockGuard } = await import(process.env.PAI_LOCK_MODULE);
+    const guard = await acquireLockGuard({ target: process.env.PAI_LOCK_TARGET, ownerId: "crashed-unexpired", ttlMs: 3600000 });
+    process.send({ status: "ACTIVE", owner: guard.owner });
+    await new Promise(() => {});
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", script], {
+    env: { ...process.env, PAI_LOCK_MODULE: moduleUrl, PAI_LOCK_TARGET: target },
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    windowsHide: true,
+  });
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  const message = await waitForMessage(child) as { status: string; owner: { nonce: string } };
+  assert.equal(message.status, "ACTIVE");
+  child.kill();
+  await once(child, "exit");
+  const reconciled = await reconcileLockGuard({ target, expectedNonce: message.owner.nonce });
+  assert.equal(reconciled.outcome, "EXPIRED_GUARD_FENCED");
+  const successor = await acquireLockGuard({ target, ownerId: "successor", ttlMs: 1_000 });
+  await successor.release();
 });
